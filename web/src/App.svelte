@@ -8,9 +8,11 @@
   import { onMount } from 'svelte';
   import RecordSheet from './components/RecordSheet.svelte';
   import ReminderPrompts from './components/ReminderPrompts.svelte';
+  import { account } from './lib/account.svelte';
   import { isDateKey } from './lib/dates';
   import { store } from './lib/store.svelte';
   import { ui } from './lib/ui.svelte';
+  import AccountScreen from './screens/Account.svelte';
   import Activities from './screens/Activities.svelte';
   import ActivityDetail from './screens/ActivityDetail.svelte';
   import ActivityForm from './screens/ActivityForm.svelte';
@@ -26,11 +28,15 @@
   let failed = $state(false);
 
   onMount(() => {
-    store.load().catch((error) => {
-      console.error(error);
-      failed = true;
-    });
-    return store.watch();
+    store.load().then(
+      () => account.start().catch((error) => console.error('Accounts are unavailable', error)),
+      (error) => {
+        console.error(error);
+        failed = true;
+      },
+    );
+    const stops = [store.watch(), account.watch()];
+    return () => stops.forEach((stop) => stop());
   });
 
   const parts = $derived(ui.path.split('/').filter(Boolean));
@@ -45,7 +51,7 @@
     { href: '#/goals', label: 'Goals', icon: Goal, on: ['goals'] },
     { href: '#/calendar', label: 'Calendar', icon: CalendarDays, on: ['calendar'] },
     { href: '#/wishlist', label: 'Wishlist', icon: Gift, on: ['wishlist'] },
-    { href: '#/settings', label: 'Settings', icon: Settings, on: ['settings'] },
+    { href: '#/settings', label: 'Settings', icon: Settings, on: ['settings', 'account'] },
   ];
 </script>
 
@@ -83,6 +89,8 @@
     <main class="min-w-0 max-w-2xl px-4 pt-6 pb-36 sm:px-0 sm:pt-10 sm:pb-24">
       {#if section === 'settings'}
         <SettingsScreen />
+      {:else if section === 'account'}
+        <AccountScreen />
       {:else if section === 'activities'}
         {#if parts[1] === 'new'}
           <ActivityForm />

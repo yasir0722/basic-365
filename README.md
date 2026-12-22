@@ -1,6 +1,7 @@
 # Basic 365
 
 A lightweight, local-first activity tracker. It works offline and needs no account.
+An optional account backs everything up and syncs it between devices.
 The full specification is in [docs/SPEC.md](docs/SPEC.md).
 
 ## Layout
@@ -8,7 +9,8 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
 | Path | What it is |
 |---|---|
 | `web/` | Svelte 5 + Tailwind PWA. Data lives in IndexedDB. |
-| `server/` | Go API. Health check only until accounts and sync are built. |
+| `server/` | Go API for accounts, sync and push reminders. Data lives in PostgreSQL. |
+| `compose.yaml` | Runs the API and its database. |
 | `deploy/nginx.conf` | Serves `web/dist` and proxies `/api` to the Go server. |
 
 ## Develop
@@ -24,21 +26,41 @@ npm run build    # production build in web/dist, including the service worker
 
 The service worker only runs in production builds: use `npm run build && npm run preview` to try offline mode.
 
+The app runs without the server. For accounts and sync, start the API and its database with Docker:
+
+```bash
+cp .env.example .env         # then set POSTGRES_PASSWORD
+docker compose up -d --build # 127.0.0.1:8365, which the dev server passes /api to
+```
+
+Server tests need a database they can write to, and are skipped without one:
+
 ```bash
 cd server
-go test ./...
-go run .         # 127.0.0.1:8080, or set BASIC365_ADDR
+TEST_DATABASE_URL=postgres://user:password@localhost:5432/test go test ./...
 ```
+
+### Google sign-in
+
+Hidden until `BASIC365_GOOGLE_CLIENT_ID` and `BASIC365_GOOGLE_CLIENT_SECRET` are set. [.env.example](.env.example) explains how. `BASIC365_ORIGIN` must match the address people open.
+
+## How sync works
+
+- The app always reads and writes IndexedDB. When signed in, each change also goes into an outbox, with the version it was based on.
+- The server keeps each row as JSON with a revision number, and checks its shape and owner. It accepts a change only if it was based on the latest revision. Sending the same change twice is harmless.
+- Otherwise the app fetches the newer version and merges. Different fields are combined. If both sides changed the same thing, the newer one is used and the other is kept until the user chooses, under Settings → Account.
+- Adding a table or field? Update `web/src/lib/types.ts` **and** `server/validate.go`, and deploy the server first.
+- The schedule and reminder rules exist twice, in `web/src/lib/{schedule,reminders}.ts` and `server/reminders.go`. Change them together.
 
 ## Data rules worth knowing
 
 - **Completed** is never stored. It means a record exists for that day. Only *missed* and *skipped* are saved.
 - Changing a schedule closes the old one and starts a new one today, so past days don't change.
-- Deleting sets `deletedAt`, so deletions can be synchronised later.
+- Deleting sets `deletedAt`, so the deletion reaches other devices.
 - Each value keeps the unit it was recorded with.
 - The heatmap counts scheduled activities only. Days with nothing scheduled are neutral, not 0%.
 - Hijri dates come from JAKIM's e-Solat service, stored in `web/src/lib/hijri-months.json`. Later dates are estimated and labelled so. When JAKIM publishes or corrects a year, run `node scripts/update-hijri.mjs 2028` in `web/` and rebuild.
 - Carrying a wishlist item forward adds a year to it, never a copy. Spending counts in the year of purchase.
-- Reminders run in the browser, so they need the app open, at least in the background. Reaching a closed app needs push from the server (Phase 5). Notification settings are per device and aren't exported.
+- Without an account, reminders need the app open, at least in the background. With one, the server also sends them as push notifications. Notification settings are per device and aren't exported.
 - Goal progress is never stored. It's calculated from records, so one record can count towards several goals.
 - Weekly targets count records in a Monday–Sunday week and don't affect the daily completion percentage.

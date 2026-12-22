@@ -218,6 +218,25 @@ export class Store {
     this.ready = true;
   }
 
+  /** Picks up changes written by sync or another tab. */
+  async reload() {
+    this.#data = await readAll();
+  }
+
+  /** Called after every change made here. */
+  onchange: () => void = () => {};
+
+  /** Tells other tabs that the database changed. */
+  announce = () => this.#channel?.postMessage('changed');
+
+  /** Brings back a version that lost a clash with another device. */
+  useVersion = (table: TableName, row: Entity) =>
+    this.#commit([{ table, row: touched(row) } as Change]);
+
+  /** One stored row, deleted or not. */
+  row = (table: TableName, id: string): Entity | undefined =>
+    (this.#data[table] as Entity[]).find((r) => r.id === id);
+
   /** Keeps the clock current and follows changes made in other tabs. */
   watch() {
     const tick = () => (this.now = new Date());
@@ -225,7 +244,7 @@ export class Store {
     const onVisible = () => document.visibilityState === 'visible' && tick();
     document.addEventListener('visibilitychange', onVisible);
     this.#channel = new BroadcastChannel('basic365');
-    this.#channel.onmessage = async () => (this.#data = await readAll());
+    this.#channel.onmessage = () => this.reload();
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
@@ -247,7 +266,8 @@ export class Store {
     }
     this.#data = next;
     this.now = new Date();
-    this.#channel?.postMessage('changed');
+    this.announce();
+    this.onchange();
   }
 
   // Reading

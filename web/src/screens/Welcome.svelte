@@ -24,6 +24,7 @@
 <p class="mt-2 text-muted">
   Pick a few to begin with. You can change or remove them later. Everything stays on this device.
 </p>
+<p class="mt-2"><a class="font-medium text-accent underline underline-offset-3" href="#/account">Already have an account? Sign in</a></p>
 
 {#each groups as group (group.name)}
   <fieldset class="mt-6">

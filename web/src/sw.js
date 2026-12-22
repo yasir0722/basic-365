@@ -49,6 +49,15 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+// Reminders from the server, for when the app is closed. If the app also shows
+// one itself, the shared tag keeps it to a single notification.
+self.addEventListener('push', (event) => {
+  const { title, body, tag, path } = event.data.json();
+  event.waitUntil(
+    self.registration.showNotification(title, { body, tag, icon: '/icon-192.png', data: { path } }),
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const url = new URL(`/#${event.notification.data?.path ?? '/'}`, location.origin).href;

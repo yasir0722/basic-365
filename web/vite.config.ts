@@ -5,6 +5,6 @@ import { serviceWorker } from './service-worker-plugin.ts';
 
 export default defineConfig({
   plugins: [tailwindcss(), svelte(), serviceWorker()],
-  server: { proxy: { '/api': 'http://localhost:8080' } },
+  server: { proxy: { '/api': 'http://localhost:8365' } },
   test: { environment: 'node', include: ['tests/**/*.test.ts'] },
 });

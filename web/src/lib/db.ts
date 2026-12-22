@@ -1,7 +1,8 @@
-import type { TableName, Tables } from './types';
+import { merge, sameContent } from './merge';
+import type { Entity, TableName, Tables } from './types';
 
 const NAME = 'basic365';
-const VERSION = 4;
+const VERSION = 5;
 export const TABLES: TableName[] = [
   'categories',
   'activities',
@@ -23,6 +24,47 @@ export const TABLES: TableName[] = [
 export type Change = { [T in TableName]: { table: T; row: Tables[T] } }[TableName];
 export type Snapshot = { [T in TableName]: Tables[T][] };
 
+// Bookkeeping for sync. Guests never write to these.
+const SYNC_STORES = ['outbox', 'revs', 'conflicts', 'meta'] as const;
+
+/** A change waiting to be sent. */
+interface Pending {
+  key: string;
+  table: TableName;
+  id: string;
+  /** The last version the server had, for merging. Null when it had none. */
+  base: Entity | null;
+  /** New for every edit, so one made while sending isn't mistaken for sent. */
+  stamp: string;
+}
+export interface Conflict {
+  key: string;
+  table: TableName;
+  /** The version that was not used. */
+  other: Entity;
+}
+export interface LinkedAccount {
+  id: string;
+  email: string;
+  hasPassword: boolean;
+}
+export interface Outgoing {
+  key: string;
+  stamp: string;
+  table: TableName;
+  id: string;
+  base: number;
+  row: Entity;
+}
+export interface Incoming {
+  table: TableName;
+  id: string;
+  rev: number;
+  row: Entity;
+}
+
+const keyOf = (table: string, id: string) => `${table}/${id}`;
+
 let connection: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
@@ -34,6 +76,13 @@ function open(): Promise<IDBDatabase> {
           request.result.createObjectStore(table, { keyPath: 'id' });
         }
       }
+      for (const name of SYNC_STORES) {
+        if (!request.result.objectStoreNames.contains(name)) {
+          request.result.createObjectStore(name, { keyPath: 'key' });
+        }
+      }
+      // Fetch everything again: this version may know tables the last one skipped.
+      request.transaction!.objectStore('meta').delete('cursor');
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -64,14 +113,170 @@ export async function readAll(): Promise<Snapshot> {
   });
 }
 
-/** Writes every change or none of them. */
+const got = <T>(request: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+
+/** Runs `work` in one transaction: all of it is saved, or none. */
+async function transact<T>(
+  stores: string[],
+  work: (store: (name: string) => IDBObjectStore) => Promise<T>,
+): Promise<T> {
+  const db = await open();
+  const tx = db.transaction(stores, 'readwrite');
+  const finished = new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('The change was cancelled'));
+  });
+  let result: T;
+  try {
+    result = await work((name) => tx.objectStore(name));
+  } catch (error) {
+    finished.catch(() => {});
+    try {
+      tx.abort();
+    } catch {
+      // It had already failed.
+    }
+    throw error;
+  }
+  await finished;
+  return result;
+}
+
+/** Writes every change or none of them, and queues them when signed in. */
 export async function write(changes: Change[]): Promise<void> {
   if (changes.length === 0) return;
-  const db = await open();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction([...new Set(changes.map((c) => c.table))], 'readwrite');
-    tx.oncomplete = () => resolve();
-    tx.onerror = tx.onabort = () => reject(tx.error);
-    for (const { table, row } of changes) tx.objectStore(table).put(row);
+  const tables = [...new Set(changes.map((c) => c.table))];
+  await transact([...tables, 'outbox', 'meta'], async (store) => {
+    const linked = await got(store('meta').get('account'));
+    for (const { table, row } of changes) {
+      if (linked) {
+        const key = keyOf(table, row.id);
+        const waiting: Pending | undefined = await got(store('outbox').get(key));
+        const base = waiting ? waiting.base : ((await got(store(table).get(row.id))) ?? null);
+        store('outbox').put({ key, table, id: row.id, base, stamp: crypto.randomUUID() } satisfies Pending);
+      }
+      store(table).put(row);
+    }
   });
 }
+
+// Sync
+
+const SYNCED = [...TABLES, ...SYNC_STORES];
+
+export async function readMeta(): Promise<{
+  account: LinkedAccount | null;
+  cursor: number;
+  verified: boolean;
+  waiting: number;
+  conflicts: Conflict[];
+}> {
+  return transact([...SYNC_STORES], async (store) => {
+    const value = async (key: string) => (await got(store('meta').get(key)))?.value;
+    return {
+      account: (await value('account')) ?? null,
+      cursor: (await value('cursor')) ?? 0,
+      verified: (await value('verified')) ?? false,
+      waiting: await got(store('outbox').count()),
+      conflicts: await got(store('conflicts').getAll()),
+    };
+  });
+}
+
+export const setMeta = (key: 'account' | 'verified', value: unknown) =>
+  transact(['meta'], async (store) => void store('meta').put({ key, value }));
+
+/** Ties this device to an account and queues everything on it for upload. */
+export const link = (account: LinkedAccount) =>
+  transact(SYNCED, async (store) => {
+    for (const name of SYNC_STORES) if (name !== 'conflicts') store(name).clear();
+    store('meta').put({ key: 'account', value: account });
+    for (const table of TABLES) {
+      for (const id of await got(store(table).getAllKeys())) {
+        const pending: Pending = { key: keyOf(table, String(id)), table, id: String(id), base: null, stamp: crypto.randomUUID() };
+        store('outbox').put(pending);
+      }
+    }
+  });
+
+/** Forgets the account. The data stays unless `erase` is set. */
+export const unlink = (erase: boolean) =>
+  transact(SYNCED, async (store) => {
+    for (const name of erase ? SYNCED : SYNC_STORES) store(name).clear();
+  });
+
+/** The next changes to send, up to a comfortable request size. */
+export const outgoing = (skip: Set<string>, maxRows = 300, maxLength = 1_500_000): Promise<Outgoing[]> =>
+  transact(SYNCED, async (store) => {
+    const list: Outgoing[] = [];
+    let length = 0;
+    for (const p of (await got(store('outbox').getAll())) as Pending[]) {
+      if (skip.has(p.stamp)) continue;
+      const row: Entity | undefined = await got(store(p.table).get(p.id));
+      if (!row) continue;
+      length += JSON.stringify(row).length;
+      if (list.length && (list.length >= maxRows || length > maxLength)) break;
+      const base = (await got(store('revs').get(p.key)))?.rev ?? 0;
+      list.push({ key: p.key, stamp: p.stamp, table: p.table, id: p.id, base, row });
+    }
+    return list;
+  });
+
+/** Marks changes as received by the server. */
+export const settle = (sent: { change: Outgoing; rev: number }[], cursor: { from: number; to: number }) =>
+  transact([...SYNC_STORES], async (store) => {
+    for (const { change, rev } of sent) {
+      store('revs').put({ key: change.key, rev });
+      const waiting: Pending | undefined = await got(store('outbox').get(change.key));
+      if (!waiting) continue;
+      if (waiting.stamp === change.stamp) store('outbox').delete(change.key);
+      // Edited again while it was being sent: that edit builds on this version.
+      else store('outbox').put({ ...waiting, base: change.row });
+    }
+    // Nobody else changed anything in between, so there is nothing to fetch.
+    const current = (await got(store('meta').get('cursor')))?.value ?? 0;
+    if (current === cursor.from) store('meta').put({ key: 'cursor', value: cursor.to });
+  });
+
+/** Saves changes from the server, merging them with any made here. */
+export const receive = (rows: Incoming[], cursor: number): Promise<number> =>
+  transact(SYNCED, async (store) => {
+    let changed = 0;
+    for (const { table, id, rev, row: theirs } of rows) {
+      if (!TABLES.includes(table)) continue;
+      const key = keyOf(table, id);
+      // Our own change coming back.
+      if ((await got(store('revs').get(key)))?.rev >= rev) continue;
+      store('revs').put({ key, rev });
+      const waiting: Pending | undefined = await got(store('outbox').get(key));
+      const mine: Entity | undefined = await got(store(table).get(id));
+      if (!waiting || !mine) {
+        store('outbox').delete(key);
+        store(table).put(theirs);
+        changed++;
+        continue;
+      }
+      const { row, other } = merge(table, waiting.base, mine, theirs);
+      if (other) store('conflicts').put({ key, table, other } satisfies Conflict);
+      if (sameContent(row, theirs)) store('outbox').delete(key);
+      else store('outbox').put({ ...waiting, base: theirs, stamp: crypto.randomUUID() } satisfies Pending);
+      store(table).put(row);
+      changed++;
+    }
+    store('meta').put({ key: 'cursor', value: cursor });
+    return changed;
+  });
+
+export const forgetConflict = (key: string) =>
+  transact(['conflicts'], async (store) => void store('conflicts').delete(key));
+
+export const countRows = () =>
+  transact(TABLES, async (store) => {
+    let total = 0;
+    for (const table of TABLES) total += await got(store(table).count());
+    return total;
+  });
