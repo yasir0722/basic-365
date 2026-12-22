@@ -11,6 +11,7 @@ import {
   sameRule,
   scheduleOn,
 } from './schedule';
+import { isOpen, type WishView } from './wishlist';
 import { SEED_CATEGORIES, SEED_TAGS, type Template } from './templates';
 import type {
   Activity,
@@ -18,6 +19,7 @@ import type {
   ActivityStatus,
   CalendarEvent,
   DateKey,
+  Entity,
   FastingRecord,
   Goal,
   GoalStep,
@@ -28,6 +30,7 @@ import type {
   ScheduleRule,
   TableName,
   Tables,
+  WishItem,
 } from './types';
 
 export interface Occurrence {
@@ -77,6 +80,8 @@ const empty = (): Snapshot => ({
   events: [],
   hijriStarts: [],
   fasts: [],
+  wishes: [],
+  wishYears: [],
 });
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -161,6 +166,14 @@ export class Store {
   /** Newest first. */
   fasts = $derived(this.#live('fasts').sort((a, b) => b.date.localeCompare(a.date)));
   #fastByDate = $derived(new Map(this.fasts.map((f) => [f.date, f])));
+
+  #wishYears = $derived(groupBy(this.#live('wishYears'), (y) => y.itemId));
+  wishes: WishView[] = $derived(
+    this.#live('wishes').map((item) => ({
+      item,
+      years: (this.#wishYears.get(item.id) ?? []).map((y) => y.year).sort((a, b) => a - b),
+    })),
+  );
 
   /** Earlier days still waiting for an answer, newest day first. */
   overdue = $derived.by(() => {
@@ -369,13 +382,19 @@ export class Store {
   }
 
   async addActivities(
-    items: { name: string; categoryId: string; measures: Measure[]; rule: ScheduleRule }[],
+    items: {
+      name: string;
+      categoryId: string;
+      measures: Measure[];
+      rule: ScheduleRule;
+      remindBefore?: number | null;
+    }[],
   ) {
     this.now = new Date();
     const base = Date.now();
     const changes: Change[] = [];
     const ids: string[] = [];
-    items.forEach(({ name, categoryId, measures, rule }, i) => {
+    items.forEach(({ name, categoryId, measures, rule, remindBefore = null }, i) => {
       // Spread creation times so a batch keeps its order.
       const row: Activity = {
         ...created(),
@@ -384,6 +403,7 @@ export class Store {
         categoryId,
         measures,
         archived: false,
+        remindBefore,
       };
       ids.push(row.id);
       changes.push({ table: 'activities', row });
@@ -399,14 +419,23 @@ export class Store {
 
   async updateActivity(
     id: string,
-    input: { name: string; categoryId: string; measures: Measure[]; rule: ScheduleRule },
+    input: {
+      name: string;
+      categoryId: string;
+      measures: Measure[];
+      rule: ScheduleRule;
+      remindBefore?: number | null;
+    },
   ) {
     const activity = this.activity(id);
     if (!activity) return;
     this.now = new Date();
-    const { name, categoryId, measures, rule } = input;
+    const { name, categoryId, measures, rule, remindBefore = activity.remindBefore } = input;
     const changes: Change[] = [
-      { table: 'activities', row: touched({ ...activity, name: name.trim(), categoryId, measures }) },
+      {
+        table: 'activities',
+        row: touched({ ...activity, name: name.trim(), categoryId, measures, remindBefore }),
+      },
     ];
     const next = this.#newSchedule(id, rule);
     const current = this.scheduleOf(id);
@@ -512,6 +541,93 @@ export class Store {
   deleteStep = (step: GoalStep) => this.#commit([{ table: 'goalSteps', row: removed(step) }]);
   restoreStep = (step: GoalStep) =>
     this.#commit([{ table: 'goalSteps', row: touched({ ...step, deletedAt: null }) }]);
+
+  // Wishlist
+
+  wish = (id: string) => this.wishes.find((w) => w.item.id === id);
+
+  #yearChanges(itemId: string, years: number[]): Change[] {
+    const links = this.#wishYears.get(itemId) ?? [];
+    return [
+      ...links
+        .filter((l) => !years.includes(l.year))
+        .map((l): Change => ({ table: 'wishYears', row: removed(l) })),
+      ...years
+        .filter((y) => !links.some((l) => l.year === y))
+        .map(
+          (year): Change => ({
+            table: 'wishYears',
+            row: { ...created(`${itemId}:${year}`), itemId, year },
+          }),
+        ),
+    ];
+  }
+
+  /** Only a title is needed; everything else can wait. */
+  async addWish(title: string, year: number | null) {
+    const row: WishItem = {
+      ...created(),
+      title: title.trim(),
+      description: '',
+      link: '',
+      image: '',
+      category: '',
+      priority: 'medium',
+      status: 'considering',
+      estimatedCost: null,
+      actualCost: null,
+      purchasedOn: null,
+    };
+    await this.#commit([
+      { table: 'wishes', row },
+      ...this.#yearChanges(row.id, year === null ? [] : [year]),
+    ]);
+    return row;
+  }
+
+  async saveWish(existing: WishItem, input: Omit<WishItem, keyof Entity>, years: number[]) {
+    const purchased = input.status === 'purchased';
+    const row: WishItem = {
+      ...touched(existing),
+      ...input,
+      title: input.title.trim(),
+      description: input.description.trim(),
+      category: input.category.trim(),
+      purchasedOn: purchased ? (input.purchasedOn ?? this.today) : null,
+    };
+    // Something bought in a year belongs on that year's list.
+    const bought = row.purchasedOn ? [Number(row.purchasedOn.slice(0, 4))] : [];
+    await this.#commit([
+      { table: 'wishes', row },
+      ...this.#yearChanges(row.id, [...new Set([...years, ...bought])]),
+    ]);
+    return row;
+  }
+
+  /** Adds a later year to unfinished items. Returns the ones it changed. */
+  async carryForward(views: WishView[], year: number) {
+    const moving = views.filter((v) => isOpen(v.item) && !v.years.includes(year));
+    await this.#commit(moving.flatMap((v) => this.#yearChanges(v.item.id, [...v.years, year])));
+    return moving;
+  }
+
+  async undoCarry(views: WishView[]) {
+    await this.#commit(views.flatMap((v) => this.#yearChanges(v.item.id, v.years)));
+  }
+
+  async deleteWish({ item }: WishView) {
+    await this.#commit([
+      { table: 'wishes', row: removed(item) },
+      ...this.#yearChanges(item.id, []),
+    ]);
+  }
+
+  async restoreWish({ item, years }: WishView) {
+    await this.#commit([
+      { table: 'wishes', row: touched({ ...item, deletedAt: null }) },
+      ...this.#yearChanges(item.id, years),
+    ]);
+  }
 
   // Calendar and fasting
 

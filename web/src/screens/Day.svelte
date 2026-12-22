@@ -11,6 +11,7 @@
   import { FAST_TYPES, suggestedFasts } from '../lib/observances';
   import { store } from '../lib/store.svelte';
   import type { DateKey } from '../lib/types';
+  import { formatMoney, summarise } from '../lib/wishlist';
   import { quickRecord } from '../lib/ui.svelte';
 
   let { date }: { date: DateKey } = $props();
@@ -29,6 +30,7 @@
   const fast = $derived(
     store.fast(date) ? undefined : suggestedFasts(date, hijri).find((t) => t !== 'monday-thursday' && t !== 'syawal'),
   );
+  const wishes = $derived(summarise(store.wishes, null));
   const goals = $derived(store.goals.filter((v) => v.progress.state === 'active'));
   const anytime = $derived.by(() => {
     const listed = new Set([...due, ...weekly, ...extras].map((o) => o.activity.id));
@@ -155,5 +157,16 @@
 
   {#key date}<DailyReflection {date} />{/key}
 
-  {#if isToday}<Heatmap />{/if}
+  {#if isToday}
+    <Heatmap />
+    {#if wishes.remaining}
+      <section class="mt-8">
+        <h2 class="heading mb-2">Wishlist</h2>
+        <a class="panel flex min-h-12 items-center justify-between gap-3 px-4 py-2" href="#/wishlist">
+          <span class="font-medium">{wishes.remaining} still wanted</span>
+          {#if wishes.estimated}<span class="text-sm text-muted tabular-nums">about {formatMoney(wishes.estimated)}</span>{/if}
+        </a>
+      </section>
+    {/if}
+  {/if}
 {/if}

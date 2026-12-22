@@ -2,7 +2,9 @@
   import { untrack } from 'svelte';
   import { WEEKDAYS } from '../lib/dates';
   import { KINDS, newMeasure } from '../lib/measures';
+  import { REMINDER_OPTIONS } from '../lib/reminders';
   import { defaultRule, ruleError } from '../lib/schedule';
+  import { notifier } from '../lib/notifier.svelte';
   import { store } from '../lib/store.svelte';
   import type { Activity, Measure, MeasureKind, ScheduleKind, ScheduleRule } from '../lib/types';
   import { attempt, keepStorage, ui } from '../lib/ui.svelte';
@@ -27,6 +29,7 @@
         }
       : defaultRule(),
   );
+  let remindBefore = $state<number | null>(original?.remindBefore ?? null);
   let error = $state('');
   let saving = $state(false);
 
@@ -73,6 +76,7 @@
         categoryId: categoryId === 'new' ? await store.addCategory(newCategory) : categoryId,
         measures: $state.snapshot(measures).map((m) => ({ ...m, unit: m.unit.trim() })),
         rule: { ...$state.snapshot(rule), time: rule.time || null },
+        remindBefore,
       };
       if (original) await store.updateActivity(original.id, input);
       else await store.addActivities([input]);
@@ -181,6 +185,21 @@
             </label>
           {/if}
         </div>
+        {#if rule.time}
+          <label class="mt-3 block">
+            <span class="label">Reminder</span>
+            <select class="input" bind:value={remindBefore}>
+              <option value={null}>None</option>
+              {#each REMINDER_OPTIONS as [minutes, label] (minutes)}<option value={minutes}>{label}</option>{/each}
+            </select>
+          </label>
+          {#if remindBefore !== null && !notifier.enabled}
+            <p class="mt-2 text-sm text-muted">
+              Reminders appear inside the app. To also get them while it’s in the background, turn on notifications in
+              <a class="font-medium text-accent underline" href="#/settings">Settings</a> after saving.
+            </p>
+          {/if}
+        {/if}
       {/if}
       {#if original}
         <p class="mt-3 text-sm text-muted">Schedule changes apply from today. Earlier days stay as they were.</p>

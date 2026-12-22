@@ -38,5 +38,7 @@ go run .         # 127.0.0.1:8080, or set BASIC365_ADDR
 - Each value keeps the unit it was recorded with.
 - The heatmap counts scheduled activities only. Days with nothing scheduled are neutral, not 0%.
 - Hijri dates come from JAKIM's e-Solat service, stored in `web/src/lib/hijri-months.json`. Later dates are estimated and labelled so. When JAKIM publishes or corrects a year, run `node scripts/update-hijri.mjs 2028` in `web/` and rebuild.
+- Carrying a wishlist item forward adds a year to it, never a copy. Spending counts in the year of purchase.
+- Reminders run in the browser, so they need the app open, at least in the background. Reaching a closed app needs push from the server (Phase 5). Notification settings are per device and aren't exported.
 - Goal progress is never stored. It's calculated from records, so one record can count towards several goals.
 - Weekly targets count records in a Monday–Sunday week and don't affect the daily completion percentage.

@@ -48,3 +48,16 @@ self.addEventListener('fetch', (event) => {
       .then((hit) => hit ?? fetch(request)),
   );
 });
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = new URL(`/#${event.notification.data?.path ?? '/'}`, location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
+      const open = windows[0];
+      if (!open) return self.clients.openWindow(url);
+      await open.focus();
+      open.postMessage({ open: event.notification.data?.path ?? '/' });
+    }),
+  );
+});

@@ -35,6 +35,8 @@ export interface Activity extends Entity {
   /** Empty means a simple checkbox. */
   measures: Measure[];
   archived: boolean;
+  /** Minutes before the scheduled time. Missing or null means no reminder. */
+  remindBefore?: number | null;
 }
 
 export type ScheduleKind = 'none' | 'daily' | 'weekdays' | 'weekly-target';
@@ -170,6 +172,29 @@ export interface FastingRecord extends Entity {
   note: string;
 }
 
+export type WishPriority = 'low' | 'medium' | 'high';
+export type WishStatus = 'considering' | 'planned' | 'purchased' | 'cancelled';
+
+export interface WishItem extends Entity {
+  title: string;
+  description: string;
+  link: string;
+  /** A small JPEG as a data URL, or empty. */
+  image: string;
+  category: string;
+  priority: WishPriority;
+  status: WishStatus;
+  estimatedCost: number | null;
+  actualCost: number | null;
+  purchasedOn: DateKey | null;
+}
+
+/** Carrying an item forward adds a year. It never copies the item. */
+export interface WishYear extends Entity {
+  itemId: string;
+  year: number;
+}
+
 export interface Tables {
   categories: Category;
   activities: Activity;
@@ -184,6 +209,8 @@ export interface Tables {
   events: CalendarEvent;
   hijriStarts: HijriStart;
   fasts: FastingRecord;
+  wishes: WishItem;
+  wishYears: WishYear;
 }
 export type TableName = keyof Tables;
 

@@ -4,6 +4,7 @@
   import GoalRow from '../components/GoalRow.svelte';
   import { formatDate, timeKey } from '../lib/dates';
   import { describeMeasures, formatValue } from '../lib/measures';
+  import { REMINDER_OPTIONS } from '../lib/reminders';
   import { describeRule } from '../lib/schedule';
   import { store } from '../lib/store.svelte';
   import type { Activity } from '../lib/types';
@@ -14,6 +15,9 @@
   let limit = $state(50);
   let confirm: HTMLDialogElement;
   const schedule = $derived(store.scheduleOf(activity.id));
+  const reminder = $derived(
+    schedule?.time ? REMINDER_OPTIONS.find(([minutes]) => minutes === activity.remindBefore)?.[1] : undefined,
+  );
   const goals = $derived(store.goals.filter((v) => v.activities.some((a) => a.id === activity.id)));
   const records = $derived([...store.recordsOf(activity.id)].reverse());
 
@@ -42,6 +46,7 @@
     {store.categoryName(activity.categoryId)} · {activity.archived || !schedule
       ? 'Archived'
       : describeRule(schedule)} · {describeMeasures(activity.measures)}
+    {#if reminder}· Reminder {reminder.toLowerCase()}{/if}
   </p>
 </header>
 

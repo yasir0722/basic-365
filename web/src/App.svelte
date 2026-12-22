@@ -1,11 +1,13 @@
 <script lang="ts">
   import CalendarCheck from '@lucide/svelte/icons/calendar-check';
+  import Gift from '@lucide/svelte/icons/gift';
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import CalendarDays from '@lucide/svelte/icons/calendar-days';
   import Goal from '@lucide/svelte/icons/goal';
   import Settings from '@lucide/svelte/icons/settings';
   import { onMount } from 'svelte';
   import RecordSheet from './components/RecordSheet.svelte';
+  import ReminderPrompts from './components/ReminderPrompts.svelte';
   import { isDateKey } from './lib/dates';
   import { store } from './lib/store.svelte';
   import { ui } from './lib/ui.svelte';
@@ -18,6 +20,7 @@
   import GoalForm from './screens/GoalForm.svelte';
   import Goals from './screens/Goals.svelte';
   import SettingsScreen from './screens/Settings.svelte';
+  import Wishlist from './screens/Wishlist.svelte';
   import Welcome from './screens/Welcome.svelte';
 
   let failed = $state(false);
@@ -41,6 +44,7 @@
     { href: '#/activities', label: 'Activities', icon: ListChecks, on: ['activities'] },
     { href: '#/goals', label: 'Goals', icon: Goal, on: ['goals'] },
     { href: '#/calendar', label: 'Calendar', icon: CalendarDays, on: ['calendar'] },
+    { href: '#/wishlist', label: 'Wishlist', icon: Gift, on: ['wishlist'] },
     { href: '#/settings', label: 'Settings', icon: Settings, on: ['settings'] },
   ];
 </script>
@@ -63,11 +67,11 @@
       <p class="mb-6 hidden px-3 font-semibold sm:block">Basic 365</p>
       <ul class="flex sm:flex-col sm:gap-1">
         {#each nav as { href, label, icon: Icon, on } (href)}
-          <li class="flex-1">
+          <li class="min-w-0 flex-1">
             <a
               {href}
               aria-current={on.includes(section) ? 'page' : undefined}
-              class="flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-lg text-xs font-medium text-muted hover:text-ink aria-[current]:text-accent sm:min-h-11 sm:flex-row sm:justify-start sm:gap-3 sm:px-3 sm:text-[15px]"
+              class="flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-medium text-muted hover:text-ink aria-[current]:text-accent sm:min-h-11 sm:flex-row sm:justify-start sm:gap-3 sm:px-3 sm:text-[15px]"
             >
               <Icon size={20} aria-hidden="true" />{label}
             </a>
@@ -99,6 +103,8 @@
         {:else}
           <Goals />
         {/if}
+      {:else if section === 'wishlist'}
+        <Wishlist />
       {:else if section === 'calendar'}
         {#key parts[1]}<Calendar initial={isDateKey(parts[1] ?? '') ? parts[1] : undefined} />{/key}
       {:else if store.activities.length === 0}
@@ -109,6 +115,7 @@
     </main>
   </div>
 
+  <ReminderPrompts />
   {#if ui.sheet}
     {#key ui.sheet}<RecordSheet {...ui.sheet} />{/key}
   {/if}

@@ -219,6 +219,57 @@ describe('heatmap, calendar and fasting', () => {
   });
 });
 
+describe('wishlist', () => {
+  const plain = ({ item }: { item: import('../src/lib/types').WishItem }) => {
+    const { id, createdAt, updatedAt, deletedAt, ...rest } = item;
+    return rest;
+  };
+
+  it('carries unfinished items forward without copying them', async () => {
+    const shoes = await store.addWish(' Running shoes ', 2026);
+    const camera = await store.addWish('Camera', 2026);
+    await store.saveWish(camera, { ...plain(store.wish(camera.id)!), status: 'purchased', actualCost: 900 }, [2026]);
+    const moved = await store.carryForward(store.wishes, 2027);
+    await reopen();
+    expect(moved.map((v) => v.item.title)).toEqual(['Running shoes']);
+    expect(store.wishes).toHaveLength(2);
+    expect(store.wish(shoes.id)?.years).toEqual([2026, 2027]);
+    expect(await store.carryForward(store.wishes, 2027)).toEqual([]);
+    await store.undoCarry(moved);
+    expect(store.wish(shoes.id)?.years).toEqual([2026]);
+  });
+
+  it('dates a purchase, lists it in that year, and clears the date if undone', async () => {
+    const tv = await store.addWish('Television', null);
+    await store.saveWish(tv, { ...plain(store.wish(tv.id)!), status: 'purchased' }, []);
+    expect(store.wish(tv.id)).toMatchObject({ item: { purchasedOn: '2026-12-21' }, years: [2026] });
+    await store.saveWish(store.wish(tv.id)!.item, { ...plain(store.wish(tv.id)!), status: 'planned' }, [2026]);
+    expect(store.wish(tv.id)?.item.purchasedOn).toBeNull();
+  });
+
+  it('restores a deleted item with its years', async () => {
+    const item = await store.addWish('Travel', 2027);
+    const view = store.wish(item.id)!;
+    await store.deleteWish(view);
+    expect(store.wishes).toEqual([]);
+    await store.restoreWish(view);
+    await reopen();
+    expect(store.wish(item.id)?.years).toEqual([2027]);
+  });
+});
+
+it('keeps a reminder when an edit does not mention it, without a new schedule', async () => {
+  const id = await add({ rule: { ...defaultRule(), time: '06:00' }, remindBefore: 10 });
+  const before = store.scheduleOf(id)?.id;
+  const { categoryId, measures } = store.activity(id)!;
+  const input = { name: 'Fajr', categoryId, measures, rule: { ...defaultRule(), time: '06:00' } };
+  await store.updateActivity(id, input);
+  expect(store.activity(id)?.remindBefore).toBe(10);
+  await store.updateActivity(id, { ...input, remindBefore: null });
+  expect(store.activity(id)?.remindBefore).toBeNull();
+  expect(store.scheduleOf(id)?.id).toBe(before);
+});
+
 it('upgrades a database from the first release without losing data', async () => {
   globalThis.indexedDB = new IDBFactory();
   const tables = ['categories', 'activities', 'schedules', 'records', 'statuses', 'tags', 'reflections'];
@@ -239,4 +290,5 @@ it('upgrades a database from the first release without losing data', async () =>
   expect(store.reflection('2026-12-20')).toBe('Before');
   expect(store.goals).toEqual([]);
   expect(store.fasts).toEqual([]);
+  expect(store.wishes).toEqual([]);
 });
