@@ -1,6 +1,7 @@
 <script lang="ts">
   import CalendarCheck from '@lucide/svelte/icons/calendar-check';
   import ListChecks from '@lucide/svelte/icons/list-checks';
+  import CalendarDays from '@lucide/svelte/icons/calendar-days';
   import Goal from '@lucide/svelte/icons/goal';
   import Settings from '@lucide/svelte/icons/settings';
   import { onMount } from 'svelte';
@@ -11,6 +12,7 @@
   import Activities from './screens/Activities.svelte';
   import ActivityDetail from './screens/ActivityDetail.svelte';
   import ActivityForm from './screens/ActivityForm.svelte';
+  import Calendar from './screens/Calendar.svelte';
   import Day from './screens/Day.svelte';
   import GoalDetail from './screens/GoalDetail.svelte';
   import GoalForm from './screens/GoalForm.svelte';
@@ -38,6 +40,7 @@
     { href: '#/', label: 'Today', icon: CalendarCheck, on: ['today', 'day'] },
     { href: '#/activities', label: 'Activities', icon: ListChecks, on: ['activities'] },
     { href: '#/goals', label: 'Goals', icon: Goal, on: ['goals'] },
+    { href: '#/calendar', label: 'Calendar', icon: CalendarDays, on: ['calendar'] },
     { href: '#/settings', label: 'Settings', icon: Settings, on: ['settings'] },
   ];
 </script>
@@ -96,6 +99,8 @@
         {:else}
           <Goals />
         {/if}
+      {:else if section === 'calendar'}
+        {#key parts[1]}<Calendar initial={isDateKey(parts[1] ?? '') ? parts[1] : undefined} />{/key}
       {:else if store.activities.length === 0}
         <Welcome />
       {:else}

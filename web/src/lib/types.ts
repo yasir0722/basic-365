@@ -134,6 +134,42 @@ export interface GoalStep extends Entity {
   date: DateKey;
 }
 
+/** The user's own event. Islamic dates are worked out, not stored. */
+export interface CalendarEvent extends Entity {
+  title: string;
+  date: DateKey;
+  repeats: 'none' | 'yearly' | 'hijri-yearly';
+  note: string;
+}
+
+/** A Hijri month start the user confirmed or corrected after an announcement. */
+export interface HijriStart extends Entity {
+  /** `YYYY-MM`, Hijri. */
+  month: string;
+  startsOn: DateKey;
+}
+
+export type FastType =
+  | 'ramadan'
+  | 'qada'
+  | 'arafah'
+  | 'tasua'
+  | 'asyura'
+  | 'ayyamul-bidh'
+  | 'syawal'
+  | 'monday-thursday'
+  | 'voluntary'
+  | 'other';
+
+export interface FastingRecord extends Entity {
+  date: DateKey;
+  type: FastType;
+  /** Name for `other`. */
+  label: string;
+  status: 'completed' | 'broken';
+  note: string;
+}
+
 export interface Tables {
   categories: Category;
   activities: Activity;
@@ -145,6 +181,9 @@ export interface Tables {
   goals: Goal;
   goalActivities: GoalActivity;
   goalSteps: GoalStep;
+  events: CalendarEvent;
+  hijriStarts: HijriStart;
+  fasts: FastingRecord;
 }
 export type TableName = keyof Tables;
 

@@ -1,6 +1,9 @@
 import { addDays, dateKey, toMoment, weekDates } from './dates';
 import { readAll, TABLES, write, type Change, type Snapshot } from './db';
 import { goalProgress, type GoalProgress } from './goals';
+import type { Completion } from './heatmap';
+import { HijriCalendar } from './hijri';
+import { eventFallsOn, presetEvents } from './observances';
 import {
   isDueOn,
   occurrenceStatus,
@@ -13,7 +16,9 @@ import type {
   Activity,
   ActivityRecord,
   ActivityStatus,
+  CalendarEvent,
   DateKey,
+  FastingRecord,
   Goal,
   GoalStep,
   Measure,
@@ -69,6 +74,9 @@ const empty = (): Snapshot => ({
   goals: [],
   goalActivities: [],
   goalSteps: [],
+  events: [],
+  hijriStarts: [],
+  fasts: [],
 });
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -144,6 +152,15 @@ export class Store {
         return { goal, activities, steps, progress: this.progressOf(goal, activities, steps) };
       }),
   );
+
+  #hijriStarts = $derived(new Map(this.#live('hijriStarts').map((h) => [h.month, h])));
+  hijri = $derived(
+    new HijriCalendar(new Map([...this.#hijriStarts].map(([month, h]) => [month, h.startsOn]))),
+  );
+  events = $derived(this.#live('events'));
+  /** Newest first. */
+  fasts = $derived(this.#live('fasts').sort((a, b) => b.date.localeCompare(a.date)));
+  #fastByDate = $derived(new Map(this.fasts.map((f) => [f.date, f])));
 
   /** Earlier days still waiting for an answer, newest day first. */
   overdue = $derived.by(() => {
@@ -279,6 +296,20 @@ export class Store {
     const list = this.occurrencesOn(date);
     if (list.length === 0) return null;
     return { done: list.filter((o) => o.status === 'completed').length, total: list.length };
+  }
+
+  /** Like `completionOn`, for one category, and cheap enough for a whole year. */
+  dayCompletion(date: DateKey, categoryId = ''): Completion | null {
+    let done = 0;
+    let total = 0;
+    for (const activity of this.activities) {
+      if (categoryId && activity.categoryId !== categoryId) continue;
+      const schedule = this.scheduleOf(activity.id, date);
+      if (!schedule || !isDueOn(schedule, date)) continue;
+      total++;
+      if (this.recordsFor(activity.id, date).length) done++;
+    }
+    return total ? { done, total } : null;
   }
 
   weeklyOn(date: DateKey): WeeklyProgress[] {
@@ -481,6 +512,68 @@ export class Store {
   deleteStep = (step: GoalStep) => this.#commit([{ table: 'goalSteps', row: removed(step) }]);
   restoreStep = (step: GoalStep) =>
     this.#commit([{ table: 'goalSteps', row: touched({ ...step, deletedAt: null }) }]);
+
+  // Calendar and fasting
+
+  fast = (date: DateKey) => this.#fastByDate.get(date);
+  isConfirmed = (month: string) => this.#hijriStarts.has(month);
+
+  eventsOn(date: DateKey): { title: string; own?: CalendarEvent }[] {
+    const on = (d: DateKey) => this.hijri.on(d);
+    return [
+      ...presetEvents(on(date)).map((title) => ({ title })),
+      ...this.events
+        .filter((e) => eventFallsOn(e, date, on))
+        .map((own) => ({ title: own.title, own })),
+    ];
+  }
+
+  async saveEvent(
+    input: Pick<CalendarEvent, 'title' | 'date' | 'repeats' | 'note'>,
+    existing?: CalendarEvent,
+  ) {
+    const row: CalendarEvent = {
+      ...(existing ? touched(existing) : created()),
+      ...input,
+      title: input.title.trim(),
+      note: input.note.trim(),
+    };
+    await this.#commit([{ table: 'events', row }]);
+    return row;
+  }
+
+  deleteEvent = (event: CalendarEvent) =>
+    this.#commit([{ table: 'events', row: removed(event) }]);
+  restoreEvent = (event: CalendarEvent) =>
+    this.#commit([{ table: 'events', row: touched({ ...event, deletedAt: null }) }]);
+
+  /** Null goes back to the published or estimated date. */
+  async setHijriStart(month: string, startsOn: DateKey | null) {
+    const existing = this.#hijriStarts.get(month);
+    if (startsOn) {
+      const row = { ...(existing ? touched(existing) : created(month)), month, startsOn };
+      await this.#commit([{ table: 'hijriStarts', row }]);
+    } else if (existing) {
+      await this.#commit([{ table: 'hijriStarts', row: removed(existing) }]);
+    }
+  }
+
+  async saveFast(input: Pick<FastingRecord, 'date' | 'type' | 'label' | 'status' | 'note'>) {
+    const existing = this.#fastByDate.get(input.date);
+    // There is one fast in a day, so the date identifies it.
+    const row: FastingRecord = {
+      ...(existing ? touched(existing) : created(input.date)),
+      ...input,
+      label: input.type === 'other' ? input.label.trim() : '',
+      note: input.note.trim(),
+    };
+    await this.#commit([{ table: 'fasts', row }]);
+    return row;
+  }
+
+  deleteFast = (fast: FastingRecord) => this.#commit([{ table: 'fasts', row: removed(fast) }]);
+  restoreFast = (fast: FastingRecord) =>
+    this.#commit([{ table: 'fasts', row: touched({ ...fast, deletedAt: null }) }]);
 
   // Records
 

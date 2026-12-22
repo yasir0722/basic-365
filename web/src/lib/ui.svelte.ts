@@ -1,6 +1,6 @@
 import { timeKey } from './dates';
 import { store } from './store.svelte';
-import type { Activity, ActivityRecord, DateKey } from './types';
+import type { Activity, ActivityRecord, DateKey, FastingRecord } from './types';
 
 interface Toast {
   text: string;
@@ -75,6 +75,13 @@ export function removeWithUndo(record: ActivityRecord, name: string) {
     ui.say(`${name} record removed`, [
       { label: 'Undo', run: () => attempt(() => store.restoreRecord(record)) },
     ]);
+  });
+}
+
+export function removeFastWithUndo(fast: FastingRecord) {
+  return attempt(async () => {
+    await store.deleteFast(fast);
+    ui.say('Fast removed', [{ label: 'Undo', run: () => attempt(() => store.restoreFast(fast)) }]);
   });
 }
 

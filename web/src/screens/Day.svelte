@@ -1,11 +1,14 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus';
   import ActivityRow from '../components/ActivityRow.svelte';
+  import Heatmap from '../components/Heatmap.svelte';
   import GoalRow from '../components/GoalRow.svelte';
   import DailyReflection from '../components/DailyReflection.svelte';
   import Overdue from '../components/Overdue.svelte';
   import WeekStrip from '../components/WeekStrip.svelte';
   import { formatDate, relativeDay } from '../lib/dates';
+  import { formatHijri } from '../lib/hijri';
+  import { FAST_TYPES, suggestedFasts } from '../lib/observances';
   import { store } from '../lib/store.svelte';
   import type { DateKey } from '../lib/types';
   import { quickRecord } from '../lib/ui.svelte';
@@ -20,6 +23,12 @@
     store.weeklyOn(date).filter((w) => !w.activity.archived || w.records.length > 0),
   );
   const extras = $derived(store.extrasOn(date));
+  const hijri = $derived(store.hijri.on(date));
+  const events = $derived(store.eventsOn(date).map((e) => e.title));
+  // Mondays, Thursdays and Syawal come round too often to announce here.
+  const fast = $derived(
+    store.fast(date) ? undefined : suggestedFasts(date, hijri).find((t) => t !== 'monday-thursday' && t !== 'syawal'),
+  );
   const goals = $derived(store.goals.filter((v) => v.progress.state === 'active'));
   const anytime = $derived.by(() => {
     const listed = new Set([...due, ...weekly, ...extras].map((o) => o.activity.id));
@@ -33,6 +42,7 @@
       {isToday ? formatDate(date, { weekday: 'long' }) : relativeDay(date, store.today)}
       <span class="block text-base font-normal tracking-normal text-muted">
         {formatDate(date, { day: 'numeric', month: 'long', year: 'numeric' })}
+        {#if hijri}<span class="block text-sm">{formatHijri(hijri)}</span>{/if}
       </span>
     </h1>
     {#if due.length}
@@ -56,6 +66,13 @@
 </header>
 
 <WeekStrip {date} />
+
+{#if events.length || fast}
+  <a class="panel mt-4 flex min-h-11 flex-wrap items-center gap-x-2 px-4 py-2 text-[15px]" href={`#/calendar/${date}`}>
+    <span class="font-medium">{events.join(', ') || FAST_TYPES[fast!]}</span>
+    {#if fast}<span class="text-muted">{fast === 'ramadan' ? 'Record your fast' : 'Fasting suggested'}</span>{/if}
+  </a>
+{/if}
 
 {#if !isToday && due.length}
   <a class="btn-text mt-2" href="#/">Back to today</a>
@@ -137,4 +154,6 @@
   {/if}
 
   {#key date}<DailyReflection {date} />{/key}
+
+  {#if isToday}<Heatmap />{/if}
 {/if}

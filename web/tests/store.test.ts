@@ -170,6 +170,55 @@ describe('store', () => {
   });
 });
 
+describe('heatmap, calendar and fasting', () => {
+  it('counts only scheduled activities, by category', async () => {
+    const [religion, health] = store.categories;
+    const id = await add();
+    await add({ categoryId: health.id });
+    const extra = await add({ categoryId: health.id, rule: { ...defaultRule(), kind: 'none' } });
+    await record(id);
+    await record(id);
+    await record(extra);
+    expect(store.dayCompletion(store.today)).toEqual({ done: 1, total: 2 });
+    expect(store.dayCompletion(store.today)).toEqual(store.completionOn(store.today));
+    expect(store.dayCompletion(store.today, religion.id)).toEqual({ done: 1, total: 1 });
+    expect(store.dayCompletion(store.today, health.id)).toEqual({ done: 0, total: 1 });
+    expect(store.dayCompletion('2026-12-20')).toBeNull();
+  });
+
+  it('keeps one fast per day and can bring it back', async () => {
+    const fast = { date: '2026-12-21', type: 'monday-thursday' as const, label: 'x', status: 'completed' as const, note: '' };
+    await store.saveFast(fast);
+    await store.saveFast({ ...fast, status: 'broken' });
+    await reopen();
+    expect(store.fasts).toHaveLength(1);
+    const saved = store.fast('2026-12-21')!;
+    expect(saved).toMatchObject({ status: 'broken', label: '' });
+    await store.deleteFast(saved);
+    expect(store.fast('2026-12-21')).toBeUndefined();
+    await store.restoreFast(saved);
+    expect(store.fast('2026-12-21')?.status).toBe('broken');
+  });
+
+  it('moves events with a corrected month start, and back', async () => {
+    const titles = (d: string) => store.eventsOn(d).map((e) => e.title);
+    expect(titles('2027-02-08')).toContain('Awal Ramadan');
+    await store.setHijriStart('1448-09', '2027-02-09');
+    await reopen();
+    expect(titles('2027-02-08')).toEqual([]);
+    expect(titles('2027-02-09')).toContain('Awal Ramadan');
+    await store.setHijriStart('1448-09', null);
+    expect(titles('2027-02-08')).toContain('Awal Ramadan');
+  });
+
+  it('shows own events beside the presets', async () => {
+    const event = await store.saveEvent({ title: ' Kenduri ', date: '2027-02-08', repeats: 'none', note: '' });
+    expect(store.eventsOn('2027-02-08').map((e) => e.title)).toEqual(['Awal Ramadan', 'Kenduri']);
+    await store.deleteEvent(event);
+    expect(store.eventsOn('2027-02-08')).toHaveLength(1);
+  });
+});
+
 it('upgrades a database from the first release without losing data', async () => {
   globalThis.indexedDB = new IDBFactory();
   const tables = ['categories', 'activities', 'schedules', 'records', 'statuses', 'tags', 'reflections'];
@@ -189,4 +238,5 @@ it('upgrades a database from the first release without losing data', async () =>
   await reopen();
   expect(store.reflection('2026-12-20')).toBe('Before');
   expect(store.goals).toEqual([]);
+  expect(store.fasts).toEqual([]);
 });
