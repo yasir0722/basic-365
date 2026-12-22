@@ -1,0 +1,91 @@
+import { timeKey } from './dates';
+import { store } from './store.svelte';
+import type { Activity, ActivityRecord, DateKey } from './types';
+
+interface Toast {
+  text: string;
+  actions: { label: string; run: () => void }[];
+}
+
+class Ui {
+  path = $state(location.hash.slice(1) || '/');
+  sheet = $state.raw<{ activity: Activity; date: DateKey; record?: ActivityRecord } | null>(null);
+  toast = $state.raw<Toast | null>(null);
+  #timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    addEventListener('hashchange', () => {
+      this.path = location.hash.slice(1) || '/';
+      this.sheet = null;
+      scrollTo(0, 0);
+    });
+  }
+
+  go(path: string, replace = false) {
+    if (replace) location.replace(`#${path}`);
+    else location.hash = path;
+  }
+
+  say(text: string, actions: Toast['actions'] = []) {
+    clearTimeout(this.#timer);
+    this.toast = { text, actions };
+    this.#timer = setTimeout(() => (this.toast = null), actions.length ? 7000 : 4000);
+  }
+
+  hush() {
+    clearTimeout(this.#timer);
+    this.toast = null;
+  }
+
+  open(activity: Activity, date: DateKey, record?: ActivityRecord) {
+    this.hush();
+    this.sheet = { activity, date, record };
+  }
+}
+
+export const ui = new Ui();
+
+/** Runs a change and tells the user if it could not be saved. */
+export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await work();
+  } catch (error) {
+    console.error(error);
+    ui.say('That wasn’t saved. Your browser’s storage may be full or blocked.');
+  }
+}
+
+/** The likeliest time for a new record: now, or the scheduled time on past days. */
+export const suggestedTime = (activity: Activity, date: DateKey) =>
+  date === store.today ? timeKey(new Date()) : (store.scheduleOf(activity.id, date)?.time ?? '12:00');
+
+export function removeWithUndo(record: ActivityRecord, name: string) {
+  return attempt(async () => {
+    await store.deleteRecord(record);
+    ui.say(`${name} record removed`, [
+      { label: 'Undo', run: () => attempt(() => store.restoreRecord(record)) },
+    ]);
+  });
+}
+
+/** Records in one tap when there is nothing to measure; otherwise asks. */
+export function quickRecord(activity: Activity, date: DateKey) {
+  if (activity.measures.length > 0) return ui.open(activity, date);
+  return attempt(async () => {
+    const record = await store.saveRecord({
+      activityId: activity.id,
+      date,
+      time: suggestedTime(activity, date),
+      values: [],
+      tagIds: [],
+      note: '',
+    });
+    ui.say(`${activity.name} recorded`, [
+      { label: 'Add reflection', run: () => ui.open(activity, date, record) },
+      { label: 'Undo', run: () => attempt(() => store.deleteRecord(record)) },
+    ]);
+  });
+}
+
+/** Asks the browser not to clear guest data when the device runs low on space. */
+export const keepStorage = () => navigator.storage?.persist?.().catch(() => false);

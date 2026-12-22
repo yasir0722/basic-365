@@ -1,0 +1,466 @@
+import { addDays, dateKey, toMoment, weekDates } from './dates';
+import { readAll, TABLES, write, type Change, type Snapshot } from './db';
+import {
+  isDueOn,
+  occurrenceStatus,
+  pastDueDates,
+  sameRule,
+  scheduleOn,
+} from './schedule';
+import { SEED_CATEGORIES, SEED_TAGS, type Template } from './templates';
+import type {
+  Activity,
+  ActivityRecord,
+  ActivityStatus,
+  DateKey,
+  Measure,
+  OccurrenceStatus,
+  ReflectionTag,
+  Schedule,
+  ScheduleRule,
+  TableName,
+  Tables,
+} from './types';
+
+export interface Occurrence {
+  activity: Activity;
+  schedule: Schedule;
+  date: DateKey;
+  status: OccurrenceStatus;
+  records: ActivityRecord[];
+}
+
+export interface WeeklyProgress {
+  activity: Activity;
+  target: number;
+  done: number;
+  records: ActivityRecord[];
+}
+
+export interface RecordInput {
+  activityId: string;
+  date: DateKey;
+  time: string;
+  values: ActivityRecord['values'];
+  tagIds: string[];
+  note: string;
+}
+
+const empty = (): Snapshot => ({
+  categories: [],
+  activities: [],
+  schedules: [],
+  records: [],
+  statuses: [],
+  tags: [],
+  reflections: [],
+});
+
+function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const k = key(row);
+    const list = map.get(k);
+    if (list) list.push(row);
+    else map.set(k, [row]);
+  }
+  return map;
+}
+
+const slot = (activityId: string, date: DateKey) => `${activityId}:${date}`;
+
+const created = (id: string = crypto.randomUUID()) => {
+  const at = new Date().toISOString();
+  return { id, createdAt: at, updatedAt: at, deletedAt: null };
+};
+const touched = <T extends object>(row: T) => ({ ...row, updatedAt: new Date().toISOString() });
+const removed = <T extends object>(row: T) => {
+  const at = new Date().toISOString();
+  return { ...row, updatedAt: at, deletedAt: at };
+};
+
+/** Everything the interface shows, held in memory and mirrored to IndexedDB. */
+export class Store {
+  ready = $state(false);
+  now = $state.raw(new Date());
+  #data = $state.raw<Snapshot>(empty());
+  #channel: BroadcastChannel | null = null;
+
+  today = $derived(dateKey(this.now));
+
+  categories = $derived(this.#live('categories'));
+  activities = $derived(
+    this.#live('activities').sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+  );
+  activeActivities = $derived(this.activities.filter((a) => !a.archived));
+  tags = $derived(this.#live('tags'));
+
+  #activityById = $derived(new Map(this.activities.map((a) => [a.id, a])));
+  #categoryById = $derived(new Map(this.categories.map((c) => [c.id, c])));
+  #tagById = $derived(new Map(this.tags.map((t) => [t.id, t])));
+  #schedules = $derived(groupBy(this.#live('schedules'), (s) => s.activityId));
+  #records = $derived(this.#live('records').sort((a, b) => a.at.localeCompare(b.at)));
+  #recordsByActivity = $derived(groupBy(this.#records, (r) => r.activityId));
+  #recordsByDate = $derived(groupBy(this.#records, (r) => r.date));
+  #recordsBySlot = $derived(groupBy(this.#records, (r) => slot(r.activityId, r.date)));
+  #statusBySlot = $derived(
+    new Map(this.#live('statuses').map((s) => [slot(s.activityId, s.date), s])),
+  );
+  #reflectionByDate = $derived(new Map(this.#live('reflections').map((r) => [r.date, r])));
+
+  /** Earlier days still waiting for an answer, newest day first. */
+  overdue = $derived.by(() => {
+    const days = new Map<DateKey, Occurrence[]>();
+    for (const activity of this.activeActivities) {
+      const schedules = this.#schedules.get(activity.id) ?? [];
+      for (const schedule of schedules) {
+        for (const date of pastDueDates(schedule, this.today)) {
+          if (scheduleOn(schedules, date) !== schedule) continue;
+          const occurrence = this.#occurrence(activity, schedule, date);
+          if (occurrence.status !== 'overdue') continue;
+          const list = days.get(date);
+          if (list) list.push(occurrence);
+          else days.set(date, [occurrence]);
+        }
+      }
+    }
+    return [...days].sort(([a], [b]) => b.localeCompare(a)).map(([date, items]) => ({ date, items }));
+  });
+
+  #live<T extends TableName>(table: T): Tables[T][] {
+    return (this.#data[table] as Tables[T][]).filter((row) => !row.deletedAt);
+  }
+
+  async load() {
+    let data = await readAll();
+    const have = {
+      categories: new Set(data.categories.map((c) => c.id)),
+      tags: new Set(data.tags.map((t) => t.id)),
+    };
+    const seeds: Change[] = [
+      ...SEED_CATEGORIES.filter((c) => !have.categories.has(c.id)).map(
+        (row): Change => ({ table: 'categories', row }),
+      ),
+      ...SEED_TAGS.filter((t) => !have.tags.has(t.id)).map((row): Change => ({ table: 'tags', row })),
+    ];
+    if (seeds.length) {
+      await write(seeds);
+      data = await readAll();
+    }
+    this.#data = data;
+    this.ready = true;
+  }
+
+  /** Keeps the clock current and follows changes made in other tabs. */
+  watch() {
+    const tick = () => (this.now = new Date());
+    const timer = setInterval(tick, 20_000);
+    const onVisible = () => document.visibilityState === 'visible' && tick();
+    document.addEventListener('visibilitychange', onVisible);
+    this.#channel = new BroadcastChannel('basic365');
+    this.#channel.onmessage = async () => (this.#data = await readAll());
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      this.#channel?.close();
+      this.#channel = null;
+    };
+  }
+
+  async #commit(changes: Change[]) {
+    if (changes.length === 0) return;
+    await write(changes);
+    const next = { ...this.#data };
+    for (const table of TABLES) {
+      const rows = changes.filter((c) => c.table === table).map((c) => c.row);
+      if (rows.length === 0) continue;
+      const byId = new Map<string, unknown>(next[table].map((r) => [r.id, r]));
+      for (const row of rows) byId.set(row.id, row);
+      Object.assign(next, { [table]: [...byId.values()] });
+    }
+    this.#data = next;
+    this.now = new Date();
+    this.#channel?.postMessage('changed');
+  }
+
+  // Reading
+
+  activity = (id: string) => this.#activityById.get(id);
+  categoryName = (id: string) => this.#categoryById.get(id)?.name ?? 'Uncategorised';
+  tag = (id: string) => this.#tagById.get(id);
+  reflection = (date: DateKey) => this.#reflectionByDate.get(date)?.text ?? '';
+  recordsOf = (activityId: string) => this.#recordsByActivity.get(activityId) ?? [];
+  recordsFor = (activityId: string, date: DateKey) =>
+    this.#recordsBySlot.get(slot(activityId, date)) ?? [];
+
+  scheduleOf(activityId: string, date: DateKey = this.today) {
+    return scheduleOn(this.#schedules.get(activityId) ?? [], date);
+  }
+
+  tagsFor(activity: Activity): ReflectionTag[] {
+    return this.tags.filter((t) => !t.categoryId || t.categoryId === activity.categoryId);
+  }
+
+  #occurrence(activity: Activity, schedule: Schedule, date: DateKey): Occurrence {
+    const records = this.recordsFor(activity.id, date);
+    const decision = this.#statusBySlot.get(slot(activity.id, date))?.status;
+    return {
+      activity,
+      schedule,
+      date,
+      records,
+      status: occurrenceStatus(schedule, date, records.length > 0, decision, this.now),
+    };
+  }
+
+  occurrencesOn(date: DateKey): Occurrence[] {
+    const list: Occurrence[] = [];
+    for (const activity of this.activities) {
+      const schedule = this.scheduleOf(activity.id, date);
+      if (schedule && isDueOn(schedule, date)) {
+        list.push(this.#occurrence(activity, schedule, date));
+      }
+    }
+    // Timed activities in order, then the ones without a time.
+    return list.sort((a, b) =>
+      (a.schedule.time ?? '99').localeCompare(b.schedule.time ?? '99'),
+    );
+  }
+
+  /** Null when nothing was scheduled, which is different from completing none. */
+  completionOn(date: DateKey): { done: number; total: number } | null {
+    const list = this.occurrencesOn(date);
+    if (list.length === 0) return null;
+    return { done: list.filter((o) => o.status === 'completed').length, total: list.length };
+  }
+
+  weeklyOn(date: DateKey): WeeklyProgress[] {
+    const week = weekDates(date);
+    const list: WeeklyProgress[] = [];
+    for (const activity of this.activities) {
+      const schedule = this.scheduleOf(activity.id, date);
+      if (schedule?.kind !== 'weekly-target') continue;
+      list.push({
+        activity,
+        target: schedule.target,
+        done: week.reduce((n, d) => n + this.recordsFor(activity.id, d).length, 0),
+        records: this.recordsFor(activity.id, date),
+      });
+    }
+    return list;
+  }
+
+  /** Records on a date that belong to no scheduled or weekly activity. */
+  extrasOn(date: DateKey): { activity: Activity; records: ActivityRecord[] }[] {
+    const extras: { activity: Activity; records: ActivityRecord[] }[] = [];
+    for (const [id, records] of groupBy(this.#recordsByDate.get(date) ?? [], (r) => r.activityId)) {
+      const activity = this.activity(id);
+      if (!activity) continue;
+      const schedule = this.scheduleOf(id, date);
+      if (schedule && (schedule.kind === 'weekly-target' || isDueOn(schedule, date))) continue;
+      extras.push({ activity, records });
+    }
+    return extras;
+  }
+
+  // Activities
+
+  #newSchedule(activityId: string, rule: ScheduleRule): Schedule {
+    return {
+      ...created(),
+      activityId,
+      kind: rule.kind,
+      days: [...rule.days],
+      target: rule.target,
+      time: rule.kind === 'daily' || rule.kind === 'weekdays' ? rule.time : null,
+      windowMinutes: rule.windowMinutes,
+      startsOn: this.today,
+      endsOn: null,
+    };
+  }
+
+  /** Ends current schedules so nothing is due from today on. */
+  #closeSchedules(activityId: string): Change[] {
+    return (this.#schedules.get(activityId) ?? [])
+      .filter((s) => !s.endsOn || s.endsOn >= this.today)
+      .map((s) => ({
+        table: 'schedules',
+        row:
+          s.startsOn >= this.today ? removed(s) : touched({ ...s, endsOn: addDays(this.today, -1) }),
+      }));
+  }
+
+  async addActivities(
+    items: { name: string; categoryId: string; measures: Measure[]; rule: ScheduleRule }[],
+  ) {
+    this.now = new Date();
+    const base = Date.now();
+    const changes: Change[] = [];
+    const ids: string[] = [];
+    items.forEach(({ name, categoryId, measures, rule }, i) => {
+      // Spread creation times so a batch keeps its order.
+      const row: Activity = {
+        ...created(),
+        createdAt: new Date(base + i).toISOString(),
+        name: name.trim(),
+        categoryId,
+        measures,
+        archived: false,
+      };
+      ids.push(row.id);
+      changes.push({ table: 'activities', row });
+      changes.push({ table: 'schedules', row: this.#newSchedule(row.id, rule) });
+    });
+    await this.#commit(changes);
+    return ids;
+  }
+
+  addTemplates(templates: Template[]) {
+    return this.addActivities(templates.map((t) => ({ ...t, measures: t.measures() })));
+  }
+
+  async updateActivity(
+    id: string,
+    input: { name: string; categoryId: string; measures: Measure[]; rule: ScheduleRule },
+  ) {
+    const activity = this.activity(id);
+    if (!activity) return;
+    this.now = new Date();
+    const { name, categoryId, measures, rule } = input;
+    const changes: Change[] = [
+      { table: 'activities', row: touched({ ...activity, name: name.trim(), categoryId, measures }) },
+    ];
+    const next = this.#newSchedule(id, rule);
+    const current = this.scheduleOf(id);
+    if (!activity.archived && !(current && sameRule(current, next))) {
+      changes.push(...this.#closeSchedules(id), { table: 'schedules', row: next });
+    }
+    await this.#commit(changes);
+  }
+
+  async setArchived(id: string, archived: boolean) {
+    const activity = this.activity(id);
+    if (!activity || activity.archived === archived) return;
+    this.now = new Date();
+    const changes: Change[] = [{ table: 'activities', row: touched({ ...activity, archived }) }];
+    if (archived) changes.push(...this.#closeSchedules(id));
+    else {
+      const last = this.lastSchedule(id);
+      if (last) changes.push({ table: 'schedules', row: this.#newSchedule(id, last) });
+    }
+    await this.#commit(changes);
+  }
+
+  /** The latest rule, including one closed by archiving on the day it began. */
+  lastSchedule(id: string): Schedule | undefined {
+    return this.#data.schedules
+      .filter((s) => s.activityId === id)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .at(-1);
+  }
+
+  async deleteActivity(id: string) {
+    const activity = this.activity(id);
+    if (!activity) return;
+    await this.#commit([
+      { table: 'activities', row: removed(activity) },
+      ...(this.#schedules.get(id) ?? []).map(
+        (s): Change => ({ table: 'schedules', row: removed(s) }),
+      ),
+      ...this.recordsOf(id).map((r): Change => ({ table: 'records', row: removed(r) })),
+      ...this.#live('statuses')
+        .filter((s) => s.activityId === id)
+        .map((s): Change => ({ table: 'statuses', row: removed(s) })),
+    ]);
+  }
+
+  async addCategory(name: string) {
+    const label = name.trim();
+    const existing = this.categories.find((c) => c.name.toLowerCase() === label.toLowerCase());
+    if (existing) return existing.id;
+    const row = { ...created(), name: label };
+    await this.#commit([{ table: 'categories', row }]);
+    return row.id;
+  }
+
+  // Records
+
+  async saveRecord(input: RecordInput, existing?: ActivityRecord) {
+    const { time, ...fields } = input;
+    const row: ActivityRecord = {
+      ...(existing ? touched(existing) : created()),
+      ...fields,
+      note: fields.note.trim(),
+      at: toMoment(input.date, time).toISOString(),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    };
+    // Doing the activity replaces an earlier "missed" or "skipped".
+    const decision = this.#statusBySlot.get(slot(input.activityId, input.date));
+    await this.#commit([
+      { table: 'records', row },
+      ...(decision ? [{ table: 'statuses', row: removed(decision) } as Change] : []),
+    ]);
+    return row;
+  }
+
+  deleteRecord = (record: ActivityRecord) =>
+    this.#commit([{ table: 'records', row: removed(record) }]);
+
+  restoreRecord = (record: ActivityRecord) =>
+    this.#commit([{ table: 'records', row: touched({ ...record, deletedAt: null }) }]);
+
+  async setStatus(
+    items: { activityId: string; date: DateKey }[],
+    status: ActivityStatus['status'] | null,
+  ) {
+    const changes: Change[] = [];
+    for (const { activityId, date } of items) {
+      const existing = this.#statusBySlot.get(slot(activityId, date));
+      if (status) {
+        // One row per activity and day, even when two devices decide separately.
+        const row = existing ? touched(existing) : created(slot(activityId, date));
+        changes.push({ table: 'statuses', row: { ...row, activityId, date, status } });
+      } else if (existing) {
+        changes.push({ table: 'statuses', row: removed(existing) });
+      }
+    }
+    await this.#commit(changes);
+  }
+
+  async addTag(label: string, kind: ReflectionTag['kind'], categoryId: string | null) {
+    const text = label.trim();
+    const existing = this.tags.find(
+      (t) =>
+        t.kind === kind &&
+        t.label.toLowerCase() === text.toLowerCase() &&
+        (!t.categoryId || t.categoryId === categoryId),
+    );
+    if (existing) return existing.id;
+    const row = { ...created(), label: text, kind, categoryId };
+    await this.#commit([{ table: 'tags', row }]);
+    return row.id;
+  }
+
+  async saveReflection(date: DateKey, text: string) {
+    const existing = this.#reflectionByDate.get(date);
+    const value = text.trim();
+    if (value === (existing?.text ?? '')) return;
+    if (!value && existing) {
+      await this.#commit([{ table: 'reflections', row: removed(existing) }]);
+    } else {
+      const row = existing ? touched(existing) : created(date);
+      await this.#commit([{ table: 'reflections', row: { ...row, date, text: value } }]);
+    }
+  }
+
+  exportData() {
+    return {
+      app: 'basic-365',
+      format: 1,
+      exportedAt: new Date().toISOString(),
+      data: Object.fromEntries(TABLES.map((t) => [t, this.#live(t)])),
+    };
+  }
+}
+
+export const store = new Store();

@@ -1,0 +1,127 @@
+<script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus';
+  import ActivityRow from '../components/ActivityRow.svelte';
+  import DailyReflection from '../components/DailyReflection.svelte';
+  import Overdue from '../components/Overdue.svelte';
+  import WeekStrip from '../components/WeekStrip.svelte';
+  import { formatDate, relativeDay } from '../lib/dates';
+  import { store } from '../lib/store.svelte';
+  import type { DateKey } from '../lib/types';
+  import { quickRecord } from '../lib/ui.svelte';
+
+  let { date }: { date: DateKey } = $props();
+
+  const isToday = $derived(date === store.today);
+  const future = $derived(date > store.today);
+  const due = $derived(store.occurrencesOn(date));
+  const done = $derived(due.filter((o) => o.status === 'completed').length);
+  const weekly = $derived(
+    store.weeklyOn(date).filter((w) => !w.activity.archived || w.records.length > 0),
+  );
+  const extras = $derived(store.extrasOn(date));
+  const anytime = $derived.by(() => {
+    const listed = new Set([...due, ...weekly, ...extras].map((o) => o.activity.id));
+    return store.activeActivities.filter((a) => !listed.has(a.id));
+  });
+</script>
+
+<header class="mb-6">
+  <div class="flex items-end justify-between gap-4">
+    <h1 class="text-2xl font-semibold tracking-tight">
+      {isToday ? formatDate(date, { weekday: 'long' }) : relativeDay(date, store.today)}
+      <span class="block text-base font-normal tracking-normal text-muted">
+        {formatDate(date, { day: 'numeric', month: 'long', year: 'numeric' })}
+      </span>
+    </h1>
+    {#if due.length}
+      <p class="text-right text-sm text-muted">
+        <span class="text-2xl font-semibold text-ink tabular-nums">{done}</span> of {due.length} done
+      </p>
+    {:else if !isToday}
+      <a class="btn-text" href="#/">Today</a>
+    {/if}
+  </div>
+  {#if due.length}
+    <!-- One segment per activity, so a full day reads as a full bar. -->
+    <div class="mt-3 flex gap-1" aria-hidden="true">
+      {#each due as item (item.activity.id)}
+        <span
+          class="h-2 flex-1 rounded-full transition-colors {item.status === 'completed' ? 'bg-accent' : 'bg-line'}"
+        ></span>
+      {/each}
+    </div>
+  {/if}
+</header>
+
+<WeekStrip {date} />
+
+{#if !isToday && due.length}
+  <a class="btn-text mt-2" href="#/">Back to today</a>
+{/if}
+
+{#if due.length}
+  <section class="mt-6">
+    <h2 class="sr-only">Scheduled</h2>
+    <ul class="panel divide-y divide-line">
+      {#each due as item (item.activity.id)}
+        <ActivityRow
+          activity={item.activity}
+          {date}
+          records={item.records}
+          status={item.status}
+          detail={item.schedule.time ?? ''}
+        />
+      {/each}
+    </ul>
+  </section>
+{:else if !future}
+  <p class="mt-6 text-muted">Nothing is scheduled for this day. You can still record anything below.</p>
+{:else}
+  <p class="mt-6 text-muted">Nothing is scheduled for this day.</p>
+{/if}
+
+{#if !future}
+  {#if weekly.length}
+    <section class="mt-8">
+      <h2 class="heading mb-2">{isToday ? 'This week' : 'That week'}</h2>
+      <ul class="panel divide-y divide-line">
+        {#each weekly as item (item.activity.id)}
+          <ActivityRow
+            activity={item.activity}
+            {date}
+            records={item.records}
+            detail={item.done >= item.target
+              ? `${item.done} of ${item.target}, target met`
+              : `${item.done} of ${item.target}`}
+          />
+        {/each}
+      </ul>
+    </section>
+  {/if}
+
+  {#if extras.length || anytime.length}
+    <section class="mt-8">
+      <h2 class="heading mb-2">Anytime</h2>
+      {#if extras.length}
+        <ul class="panel mb-3 divide-y divide-line">
+          {#each extras as item (item.activity.id)}
+            <ActivityRow activity={item.activity} {date} records={item.records} />
+          {/each}
+        </ul>
+      {/if}
+      <div class="flex flex-wrap gap-2">
+        {#each anytime as activity (activity.id)}
+          <button class="chip max-w-full" onclick={() => quickRecord(activity, date)}>
+            <Plus size={16} class="shrink-0 text-accent" aria-hidden="true" /><span class="truncate"
+              >{activity.name}</span
+            >
+          </button>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
+  {#if isToday}<Overdue />{/if}
+
+  {#key date}<DailyReflection {date} />{/key}
+{/if}

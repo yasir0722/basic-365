@@ -1,1 +1,39 @@
-# basic-365
+# Basic 365
+
+A lightweight, local-first activity tracker. It works offline and needs no account.
+The full specification is in [docs/SPEC.md](docs/SPEC.md).
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `web/` | Svelte 5 + Tailwind PWA. Data lives in IndexedDB. |
+| `server/` | Go API. Health check only until accounts and sync are built. |
+| `deploy/nginx.conf` | Serves `web/dist` and proxies `/api` to the Go server. |
+
+## Develop
+
+```bash
+cd web
+npm install
+npm run dev      # http://localhost:5173
+npm test         # unit tests
+npm run check    # types
+npm run build    # production build in web/dist, including the service worker
+```
+
+The service worker only runs in production builds: use `npm run build && npm run preview` to try offline mode.
+
+```bash
+cd server
+go test ./...
+go run .         # 127.0.0.1:8080, or set BASIC365_ADDR
+```
+
+## Data rules worth knowing
+
+- **Completed** is never stored. It means a record exists for that day. Only *missed* and *skipped* are saved.
+- Changing a schedule closes the old one and starts a new one today, so past days don't change.
+- Deleting sets `deletedAt`, so deletions can be synchronised later.
+- Each value keeps the unit it was recorded with.
+- Weekly targets count records in a Monday–Sunday week and don't affect the daily completion percentage.

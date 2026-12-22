@@ -1,0 +1,120 @@
+/** Local calendar date, `YYYY-MM-DD`. */
+export type DateKey = string;
+
+/** Fields shared by everything stored, so records can be synchronised later. */
+export interface Entity {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Set instead of removing the row, so a deletion can reach other devices. */
+  deletedAt: string | null;
+}
+
+export interface Category extends Entity {
+  name: string;
+}
+
+export type MeasureKind =
+  | 'duration'
+  | 'distance'
+  | 'reps'
+  | 'weight'
+  | 'quantity'
+  | 'number'
+  | 'journal';
+
+export interface Measure {
+  id: string;
+  kind: MeasureKind;
+  unit: string;
+}
+
+export interface Activity extends Entity {
+  name: string;
+  categoryId: string;
+  /** Empty means a simple checkbox. */
+  measures: Measure[];
+  archived: boolean;
+}
+
+export type ScheduleKind = 'none' | 'daily' | 'weekdays' | 'weekly-target';
+
+export interface ScheduleRule {
+  kind: ScheduleKind;
+  /** ISO weekdays (1 = Monday) for `weekdays`. */
+  days: number[];
+  /** Sessions per week for `weekly-target`. */
+  target: number;
+  /** `HH:MM` local time, or null for any time of day. */
+  time: string | null;
+  /** How long after `time` before the activity counts as overdue. */
+  windowMinutes: number;
+}
+
+/**
+ * A rule and the dates it covers. Changing a schedule closes the old row and
+ * opens a new one, so past days keep the schedule they actually had.
+ */
+export interface Schedule extends Entity, ScheduleRule {
+  activityId: string;
+  startsOn: DateKey;
+  endsOn: DateKey | null;
+}
+
+export interface RecordValue {
+  measureId: string;
+  kind: MeasureKind;
+  /** Copied from the measure, so later unit changes don't rewrite history. */
+  unit: string;
+  value: number;
+}
+
+export interface ActivityRecord extends Entity {
+  activityId: string;
+  /** Local date the activity happened on. */
+  date: DateKey;
+  /** Exact moment in UTC. */
+  at: string;
+  timezone: string;
+  values: RecordValue[];
+  tagIds: string[];
+  note: string;
+}
+
+/** Only explicit decisions are stored. "Completed" always comes from records. */
+export interface ActivityStatus extends Entity {
+  activityId: string;
+  date: DateKey;
+  status: 'missed' | 'skipped';
+}
+
+export interface ReflectionTag extends Entity {
+  label: string;
+  kind: 'well' | 'improve';
+  /** Limits the tag to one category; null shows it everywhere. */
+  categoryId: string | null;
+}
+
+export interface DailyReflection extends Entity {
+  date: DateKey;
+  text: string;
+}
+
+export interface Tables {
+  categories: Category;
+  activities: Activity;
+  schedules: Schedule;
+  records: ActivityRecord;
+  statuses: ActivityStatus;
+  tags: ReflectionTag;
+  reflections: DailyReflection;
+}
+export type TableName = keyof Tables;
+
+export type OccurrenceStatus =
+  | 'upcoming'
+  | 'pending'
+  | 'overdue'
+  | 'completed'
+  | 'missed'
+  | 'skipped';
