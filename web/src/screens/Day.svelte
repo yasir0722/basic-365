@@ -1,6 +1,7 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus';
   import ActivityRow from '../components/ActivityRow.svelte';
+  import GoalRow from '../components/GoalRow.svelte';
   import DailyReflection from '../components/DailyReflection.svelte';
   import Overdue from '../components/Overdue.svelte';
   import WeekStrip from '../components/WeekStrip.svelte';
@@ -19,6 +20,7 @@
     store.weeklyOn(date).filter((w) => !w.activity.archived || w.records.length > 0),
   );
   const extras = $derived(store.extrasOn(date));
+  const goals = $derived(store.goals.filter((v) => v.progress.state === 'active'));
   const anytime = $derived.by(() => {
     const listed = new Set([...due, ...weekly, ...extras].map((o) => o.activity.id));
     return store.activeActivities.filter((a) => !listed.has(a.id));
@@ -121,7 +123,18 @@
     </section>
   {/if}
 
-  {#if isToday}<Overdue />{/if}
+  {#if isToday}
+    <Overdue />
+    {#if goals.length}
+      <section class="mt-8">
+        <h2 class="heading mb-2">Goals</h2>
+        <ul class="panel divide-y divide-line">
+          {#each goals.slice(0, 5) as view (view.goal.id)}<GoalRow {view} />{/each}
+        </ul>
+        {#if goals.length > 5}<a class="btn-text -ml-2 mt-1" href="#/goals">All {goals.length} goals</a>{/if}
+      </section>
+    {/if}
+  {/if}
 
   {#key date}<DailyReflection {date} />{/key}
 {/if}

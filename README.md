@@ -36,4 +36,5 @@ go run .         # 127.0.0.1:8080, or set BASIC365_ADDR
 - Changing a schedule closes the old one and starts a new one today, so past days don't change.
 - Deleting sets `deletedAt`, so deletions can be synchronised later.
 - Each value keeps the unit it was recorded with.
+- Goal progress is never stored. It's calculated from records, so one record can count towards several goals.
 - Weekly targets count records in a Monday–Sunday week and don't affect the daily completion percentage.

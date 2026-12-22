@@ -25,8 +25,7 @@ export const newMeasure = (kind: MeasureKind, unit = KINDS[kind].defaultUnit): M
 
 const number = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
 
-export const formatValue = (v: RecordValue) =>
-  v.unit ? `${number.format(v.value)} ${v.unit}` : number.format(v.value);
+export const formatValue = (v: RecordValue) => formatNumber(v.value, v.unit);
 
 export const describeMeasures = (measures: Measure[]) =>
   measures.length === 0
@@ -34,6 +33,28 @@ export const describeMeasures = (measures: Measure[]) =>
     : measures
         .map((m) => (m.unit ? `${KINDS[m.kind].label} (${m.unit})` : KINDS[m.kind].label))
         .join(', ');
+
+// Size of each unit in its group's base unit.
+const FACTORS: Record<string, [group: string, factor: number]> = {
+  min: ['time', 1],
+  h: ['time', 60],
+  m: ['length', 1],
+  km: ['length', 1000],
+  mi: ['length', 1609.344],
+  kg: ['mass', 1],
+  lb: ['mass', 0.45359237],
+};
+
+/** Null when the units can't be compared, such as pages and chapters. */
+export function convert(value: number, from: string, to: string): number | null {
+  if (from.trim().toLowerCase() === to.trim().toLowerCase()) return value;
+  const a = FACTORS[from];
+  const b = FACTORS[to];
+  return a && b && a[0] === b[0] ? (value * a[1]) / b[1] : null;
+}
+
+export const formatNumber = (value: number, unit = '') =>
+  unit ? `${number.format(value)} ${unit}` : number.format(value);
 
 export type ParsedValues = { values: RecordValue[] } | { error: string };
 

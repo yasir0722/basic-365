@@ -1,6 +1,7 @@
 <script lang="ts">
   import CalendarCheck from '@lucide/svelte/icons/calendar-check';
   import ListChecks from '@lucide/svelte/icons/list-checks';
+  import Goal from '@lucide/svelte/icons/goal';
   import Settings from '@lucide/svelte/icons/settings';
   import { onMount } from 'svelte';
   import RecordSheet from './components/RecordSheet.svelte';
@@ -11,6 +12,9 @@
   import ActivityDetail from './screens/ActivityDetail.svelte';
   import ActivityForm from './screens/ActivityForm.svelte';
   import Day from './screens/Day.svelte';
+  import GoalDetail from './screens/GoalDetail.svelte';
+  import GoalForm from './screens/GoalForm.svelte';
+  import Goals from './screens/Goals.svelte';
   import SettingsScreen from './screens/Settings.svelte';
   import Welcome from './screens/Welcome.svelte';
 
@@ -27,11 +31,13 @@
   const parts = $derived(ui.path.split('/').filter(Boolean));
   const section = $derived(parts[0] ?? 'today');
   const activity = $derived(section === 'activities' && parts[1] ? store.activity(parts[1]) : undefined);
+  const goal = $derived(section === 'goals' && parts[1] ? store.goal(parts[1]) : undefined);
   const day = $derived(section === 'day' && isDateKey(parts[1] ?? '') ? parts[1] : store.today);
 
   const nav = [
     { href: '#/', label: 'Today', icon: CalendarCheck, on: ['today', 'day'] },
     { href: '#/activities', label: 'Activities', icon: ListChecks, on: ['activities'] },
+    { href: '#/goals', label: 'Goals', icon: Goal, on: ['goals'] },
     { href: '#/settings', label: 'Settings', icon: Settings, on: ['settings'] },
   ];
 </script>
@@ -79,6 +85,16 @@
           <ActivityDetail {activity} />
         {:else}
           <Activities />
+        {/if}
+      {:else if section === 'goals'}
+        {#if parts[1] === 'new'}
+          <GoalForm />
+        {:else if goal && parts[2] === 'edit'}
+          {#key goal.goal.id}<GoalForm view={goal} />{/key}
+        {:else if goal}
+          {#key goal.goal.id}<GoalDetail view={goal} />{/key}
+        {:else}
+          <Goals />
         {/if}
       {:else if store.activities.length === 0}
         <Welcome />

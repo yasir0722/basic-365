@@ -6,7 +6,7 @@
   import { KINDS, parseValues } from '../lib/measures';
   import { store } from '../lib/store.svelte';
   import type { Activity, ActivityRecord, DateKey, Measure, ReflectionTag } from '../lib/types';
-  import { attempt, keepStorage, removeWithUndo, suggestedTime, ui } from '../lib/ui.svelte';
+  import { attempt, keepStorage, removeWithUndo, suggestedTime, ui, watchGoals } from '../lib/ui.svelte';
 
   interface Props {
     activity: Activity;
@@ -76,6 +76,7 @@
     }
     saving = true;
     if (newTagKind && newTag.trim()) await addTag();
+    const news = watchGoals();
     const saved = await attempt(() =>
       store.saveRecord(
         {
@@ -93,7 +94,7 @@
     if (!saved) return;
     keepStorage();
     dialog.close();
-    ui.say(record ? 'Changes saved' : `${activity.name} recorded`);
+    ui.say((record ? 'Changes saved' : `${activity.name} recorded`) + news());
   }
 
   async function decide(status: 'missed' | 'skipped' | null) {

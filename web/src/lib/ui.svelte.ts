@@ -55,6 +55,16 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined>
   }
 }
 
+/** Call before a change; the result then names any goals the change reached. */
+export function watchGoals() {
+  const reached = () => store.goals.filter((v) => v.progress.achievedOn);
+  const before = new Set(reached().map((v) => v.goal.id));
+  return () => {
+    const titles = reached().filter((v) => !before.has(v.goal.id)).map((v) => v.goal.title);
+    return titles.length ? `. Goal reached: ${titles.join(', ')}` : '';
+  };
+}
+
 /** The likeliest time for a new record: now, or the scheduled time on past days. */
 export const suggestedTime = (activity: Activity, date: DateKey) =>
   date === store.today ? timeKey(new Date()) : (store.scheduleOf(activity.id, date)?.time ?? '12:00');
@@ -72,6 +82,7 @@ export function removeWithUndo(record: ActivityRecord, name: string) {
 export function quickRecord(activity: Activity, date: DateKey) {
   if (activity.measures.length > 0) return ui.open(activity, date);
   return attempt(async () => {
+    const news = watchGoals();
     const record = await store.saveRecord({
       activityId: activity.id,
       date,
@@ -80,7 +91,7 @@ export function quickRecord(activity: Activity, date: DateKey) {
       tagIds: [],
       note: '',
     });
-    ui.say(`${activity.name} recorded`, [
+    ui.say(`${activity.name} recorded${news()}`, [
       { label: 'Add reflection', run: () => ui.open(activity, date, record) },
       { label: 'Undo', run: () => attempt(() => store.deleteRecord(record)) },
     ]);

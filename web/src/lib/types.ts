@@ -100,6 +100,40 @@ export interface DailyReflection extends Entity {
   text: string;
 }
 
+/**
+ * - `latest`: reach a number, judged by the newest measurement (body weight).
+ * - `best`: reach a number in a single record (swim 1 km in one session).
+ * - `total`: add everything up (swim 20 km this year).
+ * - `milestone`: tick off named steps (read 12 books).
+ * - `habit`: a number of sessions every week.
+ */
+export type GoalKind = 'latest' | 'best' | 'total' | 'milestone' | 'habit';
+
+/** Progress is never stored: it always comes from records and steps. */
+export interface Goal extends Entity {
+  title: string;
+  kind: GoalKind;
+  /** What is measured. Null counts sessions (`total`, `habit`) or steps. */
+  measure: MeasureKind | null;
+  unit: string;
+  target: number;
+  /** Starting point for `latest`, which also says whether up or down is progress. */
+  baseline: number | null;
+  startsOn: DateKey;
+  endsOn: DateKey | null;
+}
+
+export interface GoalActivity extends Entity {
+  goalId: string;
+  activityId: string;
+}
+
+export interface GoalStep extends Entity {
+  goalId: string;
+  title: string;
+  date: DateKey;
+}
+
 export interface Tables {
   categories: Category;
   activities: Activity;
@@ -108,6 +142,9 @@ export interface Tables {
   statuses: ActivityStatus;
   tags: ReflectionTag;
   reflections: DailyReflection;
+  goals: Goal;
+  goalActivities: GoalActivity;
+  goalSteps: GoalStep;
 }
 export type TableName = keyof Tables;
 

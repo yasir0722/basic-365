@@ -126,4 +126,67 @@ describe('store', () => {
     await reopen();
     expect(store.reflection(store.today)).toBe('Again');
   });
+
+  const swimGoal = {
+    title: 'Swim', kind: 'total' as const, measure: 'distance' as const, unit: 'km', target: 20,
+    baseline: null, startsOn: '2026-12-01', endsOn: null,
+  };
+
+  it('feeds one record into several goals', async () => {
+    const distance = newMeasure('distance', 'm');
+    const id = await add({ measures: [distance] });
+    const total = await store.saveGoal(swimGoal, [id]);
+    const best = await store.saveGoal({ ...swimGoal, kind: 'best', target: 1 }, [id]);
+    await record(id, { values: [{ measureId: distance.id, kind: 'distance', unit: 'm', value: 700 }] });
+    await reopen();
+    expect(store.goal(total)?.progress.current).toBe(0.7);
+    expect(store.goal(best)?.progress.percent).toBe(70);
+  });
+
+  it('can unlink and relink an activity, and drops links to deleted ones', async () => {
+    const [a, b] = [await add(), await add({ name: 'Zohor' })];
+    const id = await store.saveGoal(swimGoal, [a, b]);
+    const names = () => store.goal(id)!.activities.map((x) => x.name);
+    await store.saveGoal(swimGoal, [a], store.goal(id)!.goal);
+    expect(names()).toEqual(['Subuh']);
+    await store.saveGoal(swimGoal, [a, b], store.goal(id)!.goal);
+    await reopen();
+    expect(names().sort()).toEqual(['Subuh', 'Zohor']);
+    await store.deleteActivity(b);
+    expect(names()).toEqual(['Subuh']);
+  });
+
+  it('adds, removes and restores milestone steps, and deletes a goal with them', async () => {
+    const id = await store.saveGoal({ ...swimGoal, kind: 'milestone', measure: null, target: 2 }, []);
+    const step = await store.addStep(id, ' Book ', store.today);
+    expect(store.goal(id)?.steps[0].title).toBe('Book');
+    await store.deleteStep(step);
+    expect(store.goal(id)?.progress.current).toBeNull();
+    await store.restoreStep(step);
+    expect(store.goal(id)?.progress.percent).toBe(50);
+    await store.deleteGoal(id);
+    await reopen();
+    expect(store.goals).toEqual([]);
+  });
+});
+
+it('upgrades a database from the first release without losing data', async () => {
+  globalThis.indexedDB = new IDBFactory();
+  const tables = ['categories', 'activities', 'schedules', 'records', 'statuses', 'tags', 'reflections'];
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('basic365', 1);
+    request.onupgradeneeded = () => {
+      for (const t of tables) request.result.createObjectStore(t, { keyPath: 'id' });
+      request.transaction!.objectStore('reflections').put({
+        id: '2026-12-20', date: '2026-12-20', text: 'Before', createdAt: '', updatedAt: '', deletedAt: null,
+      });
+    };
+    request.onsuccess = () => (request.result.close(), resolve());
+    request.onerror = () => reject(request.error);
+  });
+  vi.resetModules();
+  ({ Store } = await import('../src/lib/store.svelte'));
+  await reopen();
+  expect(store.reflection('2026-12-20')).toBe('Before');
+  expect(store.goals).toEqual([]);
 });

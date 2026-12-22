@@ -1,7 +1,7 @@
 import type { TableName, Tables } from './types';
 
 const NAME = 'basic365';
-const VERSION = 1;
+const VERSION = 2;
 export const TABLES: TableName[] = [
   'categories',
   'activities',
@@ -10,6 +10,9 @@ export const TABLES: TableName[] = [
   'statuses',
   'tags',
   'reflections',
+  'goals',
+  'goalActivities',
+  'goalSteps',
 ];
 
 export type Change = { [T in TableName]: { table: T; row: Tables[T] } }[TableName];

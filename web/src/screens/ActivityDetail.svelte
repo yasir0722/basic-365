@@ -1,6 +1,7 @@
 <script lang="ts">
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import Plus from '@lucide/svelte/icons/plus';
+  import GoalRow from '../components/GoalRow.svelte';
   import { formatDate, timeKey } from '../lib/dates';
   import { describeMeasures, formatValue } from '../lib/measures';
   import { describeRule } from '../lib/schedule';
@@ -13,6 +14,7 @@
   let limit = $state(50);
   let confirm: HTMLDialogElement;
   const schedule = $derived(store.scheduleOf(activity.id));
+  const goals = $derived(store.goals.filter((v) => v.activities.some((a) => a.id === activity.id)));
   const records = $derived([...store.recordsOf(activity.id)].reverse());
 
   async function archive() {
@@ -52,6 +54,15 @@
   <a class="btn" href={`#/activities/${activity.id}/edit`}>Edit</a>
   <button class="btn" onclick={archive}>{activity.archived ? 'Restore' : 'Archive'}</button>
 </div>
+
+{#if goals.length}
+  <section class="mt-8">
+    <h2 class="heading mb-2">Counts towards</h2>
+    <ul class="panel divide-y divide-line">
+      {#each goals as view (view.goal.id)}<GoalRow {view} />{/each}
+    </ul>
+  </section>
+{/if}
 
 <section class="mt-8">
   <h2 class="heading mb-2">History{records.length ? ` (${records.length})` : ''}</h2>
@@ -96,7 +107,9 @@
   <p class="mt-2 text-muted">
     {records.length
       ? `Its ${records.length} ${records.length === 1 ? 'record' : 'records'} will be deleted too.`
-      : 'It has no records yet.'} This can’t be undone.
+      : 'It has no records yet.'}
+    {#if goals.length && records.length}Progress towards {goals.map((v) => v.goal.title).join(', ')} will drop.{/if}
+    This can’t be undone.
     {#if !activity.archived}Archive it instead to keep the history.{/if}
   </p>
   <div class="mt-5 flex justify-end gap-3">

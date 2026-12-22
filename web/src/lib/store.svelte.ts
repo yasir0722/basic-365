@@ -1,5 +1,6 @@
 import { addDays, dateKey, toMoment, weekDates } from './dates';
 import { readAll, TABLES, write, type Change, type Snapshot } from './db';
+import { goalProgress, type GoalProgress } from './goals';
 import {
   isDueOn,
   occurrenceStatus,
@@ -13,6 +14,8 @@ import type {
   ActivityRecord,
   ActivityStatus,
   DateKey,
+  Goal,
+  GoalStep,
   Measure,
   OccurrenceStatus,
   ReflectionTag,
@@ -46,6 +49,15 @@ export interface RecordInput {
   note: string;
 }
 
+export type GoalInput = Omit<Goal, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt'>;
+
+export interface GoalView {
+  goal: Goal;
+  activities: Activity[];
+  steps: GoalStep[];
+  progress: GoalProgress;
+}
+
 const empty = (): Snapshot => ({
   categories: [],
   activities: [],
@@ -54,6 +66,9 @@ const empty = (): Snapshot => ({
   statuses: [],
   tags: [],
   reflections: [],
+  goals: [],
+  goalActivities: [],
+  goalSteps: [],
 });
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -107,6 +122,28 @@ export class Store {
     new Map(this.#live('statuses').map((s) => [slot(s.activityId, s.date), s])),
   );
   #reflectionByDate = $derived(new Map(this.#live('reflections').map((r) => [r.date, r])));
+
+  #goalLinks = $derived(groupBy(this.#live('goalActivities'), (l) => l.goalId));
+  #goalSteps = $derived(
+    groupBy(
+      this.#live('goalSteps').sort(
+        (a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt),
+      ),
+      (s) => s.goalId,
+    ),
+  );
+
+  goals: GoalView[] = $derived(
+    this.#live('goals')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((goal) => {
+        const activities = (this.#goalLinks.get(goal.id) ?? []).flatMap(
+          (l) => this.activity(l.activityId) ?? [],
+        );
+        const steps = this.#goalSteps.get(goal.id) ?? [];
+        return { goal, activities, steps, progress: this.progressOf(goal, activities, steps) };
+      }),
+  );
 
   /** Earlier days still waiting for an answer, newest day first. */
   overdue = $derived.by(() => {
@@ -192,6 +229,16 @@ export class Store {
   recordsOf = (activityId: string) => this.#recordsByActivity.get(activityId) ?? [];
   recordsFor = (activityId: string, date: DateKey) =>
     this.#recordsBySlot.get(slot(activityId, date)) ?? [];
+
+  goal = (id: string) => this.goals.find((g) => g.goal.id === id);
+
+  /** Also works for a goal still being written, to preview it. */
+  progressOf(goal: GoalInput, activities: Activity[], steps: GoalStep[] = []): GoalProgress {
+    const records = activities
+      .flatMap((a) => this.recordsOf(a.id))
+      .sort((a, b) => a.at.localeCompare(b.at));
+    return goalProgress(goal, records, steps, this.today);
+  }
 
   scheduleOf(activityId: string, date: DateKey = this.today) {
     return scheduleOn(this.#schedules.get(activityId) ?? [], date);
@@ -371,6 +418,9 @@ export class Store {
       ...this.#live('statuses')
         .filter((s) => s.activityId === id)
         .map((s): Change => ({ table: 'statuses', row: removed(s) })),
+      ...this.#live('goalActivities')
+        .filter((l) => l.activityId === id)
+        .map((l): Change => ({ table: 'goalActivities', row: removed(l) })),
     ]);
   }
 
@@ -382,6 +432,55 @@ export class Store {
     await this.#commit([{ table: 'categories', row }]);
     return row.id;
   }
+
+  // Goals
+
+  async saveGoal(input: GoalInput, activityIds: string[], existing?: Goal) {
+    const row: Goal = {
+      ...(existing ? touched(existing) : created()),
+      ...input,
+      title: input.title.trim(),
+    };
+    const links = this.#goalLinks.get(row.id) ?? [];
+    await this.#commit([
+      { table: 'goals', row },
+      ...links
+        .filter((l) => !activityIds.includes(l.activityId))
+        .map((l): Change => ({ table: 'goalActivities', row: removed(l) })),
+      ...activityIds
+        .filter((id) => !links.some((l) => l.activityId === id))
+        .map(
+          (activityId): Change => ({
+            table: 'goalActivities',
+            // One row per pair, so linking again revives the same one.
+            row: { ...created(slot(row.id, activityId)), goalId: row.id, activityId },
+          }),
+        ),
+    ]);
+    return row.id;
+  }
+
+  async deleteGoal(id: string) {
+    const view = this.goal(id);
+    if (!view) return;
+    await this.#commit([
+      { table: 'goals', row: removed(view.goal) },
+      ...(this.#goalLinks.get(id) ?? []).map(
+        (l): Change => ({ table: 'goalActivities', row: removed(l) }),
+      ),
+      ...view.steps.map((s): Change => ({ table: 'goalSteps', row: removed(s) })),
+    ]);
+  }
+
+  async addStep(goalId: string, title: string, date: DateKey) {
+    const row: GoalStep = { ...created(), goalId, title: title.trim(), date };
+    await this.#commit([{ table: 'goalSteps', row }]);
+    return row;
+  }
+
+  deleteStep = (step: GoalStep) => this.#commit([{ table: 'goalSteps', row: removed(step) }]);
+  restoreStep = (step: GoalStep) =>
+    this.#commit([{ table: 'goalSteps', row: touched({ ...step, deletedAt: null }) }]);
 
   // Records
 
