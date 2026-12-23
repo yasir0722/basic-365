@@ -1,0 +1,37 @@
+[Unit]
+Description=Basic 365 API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=basic365
+ExecStart=/usr/local/bin/basic365
+Environment=BASIC365_ADDR=127.0.0.1:8365
+Environment=BASIC365_ORIGIN=https://basic365.yasirazm.my
+Environment=BASIC365_TRUST_PROXY=1
+# Signs in to PostgreSQL as this system user, so there is no password to keep.
+Environment=BASIC365_DATABASE_URL=postgres://basic365@/basic365?host=/var/run/postgresql
+# Optional secrets, such as the Google keys. Readable by root only.
+EnvironmentFile=-/etc/basic365.env
+Restart=always
+RestartSec=3
+
+# The server is small and shared, so this must never crowd out other sites.
+Environment=GOMEMLIMIT=60MiB
+MemoryMax=160M
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

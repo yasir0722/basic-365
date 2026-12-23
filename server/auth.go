@@ -48,8 +48,8 @@ var (
 
 const argonTime, argonMemory, argonThreads = 2, 19 * 1024, 1
 
-// Hashing is deliberately expensive, so only a few may run at once.
-var hashing = make(chan struct{}, 4)
+// Hashing is deliberately expensive (19 MB each time), so only two run at once.
+var hashing = make(chan struct{}, 2)
 
 func argon(password string, salt []byte, t, m uint32, p uint8) []byte {
 	hashing <- struct{}{}

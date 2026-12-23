@@ -11,7 +11,7 @@ The full specification is in [docs/SPEC.md](docs/SPEC.md).
 | `web/` | Svelte 5 + Tailwind PWA. Data lives in IndexedDB. |
 | `server/` | Go API for accounts, sync and push reminders. Data lives in PostgreSQL. |
 | `compose.yaml` | Runs the API and its database. |
-| `deploy/nginx.conf` | Serves `web/dist` and proxies `/api` to the Go server. |
+| `deploy/` | Production setup: nginx, systemd, PostgreSQL settings, backups and the deploy script. |
 
 ## Develop
 
@@ -43,6 +43,52 @@ TEST_DATABASE_URL=postgres://user:password@localhost:5432/test go test ./...
 ### Google sign-in
 
 Hidden until `BASIC365_GOOGLE_CLIENT_ID` and `BASIC365_GOOGLE_CLIENT_SECRET` are set. [.env.example](.env.example) explains how. `BASIC365_ORIGIN` must match the address people open.
+
+## Deploy
+
+Production runs without Docker: nginx serves the app, systemd runs the API, and PostgreSQL 16 listens on a local socket only. The server is small, so everything is built on your own machine (needs Node and Docker).
+
+First time, on the server as root, in `/var/www/basic-365`:
+
+```bash
+apt install postgresql
+cp deploy/postgresql.conf /etc/postgresql/16/main/conf.d/basic365.conf && systemctl restart postgresql
+useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin basic365
+runuser -u postgres -- createuser basic365
+runuser -u postgres -- createdb -O basic365 basic365
+cp deploy/basic365.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable basic365
+install -m 755 deploy/backup.sh /usr/local/bin/basic365-backup
+install -d -o basic365 -m 700 /var/backups/basic365
+install -m 644 deploy/backup.cron /etc/cron.d/basic365-backup
+```
+
+Then, and for every update, on your own machine:
+
+```bash
+deploy/deploy.sh root@server
+```
+
+Finally, once, on the server:
+
+```bash
+cp deploy/nginx.conf /etc/nginx/sites-available/basic365.yasirazm.my
+ln -s /etc/nginx/sites-available/basic365.yasirazm.my /etc/nginx/sites-enabled/
+nginx -t && systemctl reload nginx
+certbot --nginx -d basic365.yasirazm.my --redirect
+```
+
+Secrets such as the Google keys go in `/etc/basic365.env`, owned by root with mode 600.
+
+### Backups
+
+A dump is made every night and before every deployment, and kept for 14 days in `/var/backups/basic365`. They are on the same server, so copy them elsewhere too. To check one, restore it beside the real database:
+
+```bash
+runuser -u postgres -- createdb restore_test
+runuser -u postgres -- pg_restore --exit-on-error -d restore_test < /var/backups/basic365/FILE.dump
+runuser -u postgres -- psql -c 'select count(*) from users' restore_test
+runuser -u postgres -- dropdb restore_test
+```
 
 ## How sync works
 

@@ -1,0 +1,2 @@
+# 19:30 UTC is 03:30 in Malaysia. Problems are logged: journalctl -t basic365-backup
+30 19 * * * basic365 /usr/local/bin/basic365-backup 2>&1 | logger -t basic365-backup
