@@ -4,6 +4,7 @@
 set -eu
 umask 077
 dir=/var/backups/basic365
+cd "$dir"   # find fails when started from a folder this user can't open
 file=$dir/basic365-$(date -u +%Y%m%d-%H%M%S).dump
 trap 'rm -f "$file.part"' EXIT
 pg_dump --format=custom --file="$file.part" basic365
