@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, isDateKey, weekDates, weekday } from '../src/lib/dates';
+import { addDays, dayNumber, daysInYear, isDateKey, weekDates, weekday } from '../src/lib/dates';
 import { newMeasure, parseValues } from '../src/lib/measures';
 import { defaultRule, isDueOn, occurrenceStatus, pastDueDates, scheduleOn } from '../src/lib/schedule';
 import type { Schedule } from '../src/lib/types';
@@ -10,6 +10,12 @@ const schedule = (over: Partial<Schedule>): Schedule => ({
 });
 
 describe('dates', () => {
+  it('numbers the days of a year', () => {
+    expect(['2026-01-01', '2026-03-01', '2026-12-31'].map(dayNumber)).toEqual([1, 60, 365]);
+    expect(['2028-03-01', '2028-12-31'].map(dayNumber)).toEqual([61, 366]);
+    expect([daysInYear(2026), daysInYear('2028')]).toEqual([365, 366]);
+  });
+
   it('crosses months, years and leap days', () => {
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
     expect(addDays('2028-02-28', 1)).toBe('2028-02-29');

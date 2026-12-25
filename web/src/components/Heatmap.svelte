@@ -2,7 +2,7 @@
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { tick, untrack } from 'svelte';
-  import { addDays, formatDate } from '../lib/dates';
+  import { addDays, dayNumber, daysInYear, formatDate } from '../lib/dates';
   import { level, yearGrid } from '../lib/heatmap';
   import { store } from '../lib/store.svelte';
   import type { DateKey } from '../lib/types';
@@ -65,7 +65,7 @@
   });
 
   function describe(day: { date: DateKey; completion: { done: number; total: number } | null }) {
-    const when = formatDate(day.date, { weekday: 'short', day: 'numeric', month: 'long' });
+    const when = `#${dayNumber(day.date)}, ${formatDate(day.date, { weekday: 'short', day: 'numeric', month: 'long' })}`;
     if (!day.completion) return `${when}, nothing scheduled`;
     const { done, total } = day.completion;
     return `${when}, ${done} of ${total} completed (${Math.floor((done / total) * 100)}%)`;
@@ -90,7 +90,7 @@
 
 <section class="mt-8">
   <div class="flex items-center justify-between gap-2">
-    <h2 class="heading">Your year</h2>
+    <h2 class="heading">{daysInYear(year)} days</h2>
     <div class="flex items-center">
       <button class="btn-icon" aria-label="Previous year" onclick={() => turn(-1)}
         ><ChevronLeft size={20} aria-hidden="true" /></button
@@ -144,6 +144,10 @@
             {/each}
           </div>
         {/each}
+      </div>
+      <div class="mt-1 flex justify-between text-xs text-muted tabular-nums" style:width={`${weeks.length * (cell + gap) - gap + 4}px`} aria-hidden="true">
+        <span>#1</span>
+        <span>#{daysInYear(year)}</span>
       </div>
     </div>
 

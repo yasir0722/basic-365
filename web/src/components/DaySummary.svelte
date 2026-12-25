@@ -1,6 +1,6 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
-  import { relativeDay } from '../lib/dates';
+  import { dayNumber, relativeDay } from '../lib/dates';
   import { formatHijri } from '../lib/hijri';
   import { FAST_TYPES } from '../lib/observances';
   import { store } from '../lib/store.svelte';
@@ -29,7 +29,7 @@
 <div class="panel mt-3 px-4 py-3">
   <div class="flex items-start justify-between gap-3">
     <div>
-      <h3 class="font-semibold">{relativeDay(date, store.today)}</h3>
+      <h3 class="font-semibold">#{dayNumber(date)} · {relativeDay(date, store.today)}</h3>
       <p class="text-sm text-muted">
         {#if hijri}{formatHijri(hijri)} ·{/if}
         {completion ? `${completion.done} of ${completion.total} completed` : 'Nothing scheduled'}

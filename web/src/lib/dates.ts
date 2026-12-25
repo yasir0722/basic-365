@@ -27,6 +27,12 @@ export const weekDates = (key: DateKey) => {
   return Array.from({ length: 7 }, (_, i) => addDays(start, i));
 };
 
+/** 1 January is 1; 31 December is 365, or 366 in a leap year. */
+export const dayNumber = (key: DateKey) =>
+  Math.round((asUtc(key).getTime() - asUtc(`${key.slice(0, 4)}-01-01`).getTime()) / 86_400_000) + 1;
+
+export const daysInYear = (year: number | string) => dayNumber(`${year}-12-31`);
+
 export const isDateKey = (s: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(asUtc(s).getTime()) && addDays(s, 0) === s;
 

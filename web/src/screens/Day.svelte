@@ -6,7 +6,7 @@
   import DailyReflection from '../components/DailyReflection.svelte';
   import Overdue from '../components/Overdue.svelte';
   import WeekStrip from '../components/WeekStrip.svelte';
-  import { formatDate, relativeDay } from '../lib/dates';
+  import { dayNumber, daysInYear, formatDate, relativeDay } from '../lib/dates';
   import { formatHijri } from '../lib/hijri';
   import { FAST_TYPES, suggestedFasts } from '../lib/observances';
   import { store } from '../lib/store.svelte';
@@ -44,6 +44,7 @@
       {isToday ? formatDate(date, { weekday: 'long' }) : relativeDay(date, store.today)}
       <span class="block text-base font-normal tracking-normal text-muted">
         {formatDate(date, { day: 'numeric', month: 'long', year: 'numeric' })}
+        <span class="block text-sm tabular-nums">#{dayNumber(date)} of {daysInYear(date.slice(0, 4))}</span>
         {#if hijri}<span class="block text-sm">{formatHijri(hijri)}</span>{/if}
       </span>
     </h1>
