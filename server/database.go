@@ -60,6 +60,13 @@ var migrations = []string{
 	create table settings (key text primary key, value text not null);`,
 }
 
+// keep stores a secret the first time, and returns the stored one from then on.
+func keep(ctx context.Context, db *pgxpool.Pool, key, fresh string) (stored string, err error) {
+	err = db.QueryRow(ctx, `insert into settings values ($1, $2)
+		on conflict (key) do update set key = excluded.key returning value`, key, fresh).Scan(&stored)
+	return stored, err
+}
+
 func migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		// Two servers starting together must not both apply the same step.

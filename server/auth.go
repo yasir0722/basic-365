@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -24,6 +26,9 @@ import (
 const (
 	sessionLife = 90 * 24 * time.Hour
 	minPassword = 10
+
+	sessionCookie = "session"
+	deviceCookie  = "device"
 )
 
 type user struct {
@@ -118,6 +123,10 @@ type window struct {
 func newLimiter() *limiter { return &limiter{counts: map[string]*window{}} }
 
 func (l *limiter) allow(key string, max int, per time.Duration) bool {
+	return l.spend(key, 1, max, per)
+}
+
+func (l *limiter) spend(key string, amount, max int, per time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
@@ -126,7 +135,7 @@ func (l *limiter) allow(key string, max int, per time.Duration) bool {
 		w = &window{ends: now.Add(per)}
 		l.counts[key] = w
 	}
-	w.n++
+	w.n += amount
 	return w.n <= max
 }
 
@@ -140,25 +149,32 @@ func (l *limiter) sweep() {
 	}
 }
 
-func (s *server) clientIP(r *http.Request) string {
-	if s.trustProxy {
-		if ip := net.ParseIP(r.Header.Get("X-Forwarded-For")); ip != nil {
-			return ip.String()
-		}
-	}
+// clientIP is who a rate limit counts. One IPv6 customer has at least a /64, with
+// endless addresses in it, so those are counted together.
+func (s *server) clientIP(r *http.Request) string { return s.clientNetwork(r, 64) }
+
+func (s *server) clientNetwork(r *http.Request, v6bits int) string {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	if s.trustProxy && net.ParseIP(r.Header.Get("X-Forwarded-For")) != nil {
+		host = r.Header.Get("X-Forwarded-For")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.To4() != nil {
+		return ip.String()
+	}
+	return ip.Mask(net.CIDRMask(v6bits, 128)).String()
 }
 
 // Sessions. The cookie holds a random token; the database only its hash.
 
 func (s *server) secure() bool { return strings.HasPrefix(s.origin, "https://") }
 
-func (s *server) cookieName() string {
+// cookieName adds the prefix that stops other subdomains from setting our cookies.
+func (s *server) cookieName(name string) string {
 	if s.secure() {
-		return "__Host-session"
+		return "__Host-" + name
 	}
-	return "session"
+	return name
 }
 
 func (s *server) setCookie(w http.ResponseWriter, name, value string, life time.Duration) {
@@ -167,9 +183,39 @@ func (s *server) setCookie(w http.ResponseWriter, name, value string, life time.
 		age = -1
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: name, Value: value, Path: "/", MaxAge: age,
+		Name: s.cookieName(name), Value: value, Path: "/", MaxAge: age,
 		HttpOnly: true, Secure: s.secure(), SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// A device that has signed in to an account keeps a mark for it. Strangers who keep
+// guessing that account's password then can't use up its owner's attempts. The mark
+// alone opens nothing.
+
+func (s *server) deviceMark(email string) string {
+	mac := hmac.New(sha256.New, s.deviceKey)
+	mac.Write([]byte(email))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *server) rememberDevice(w http.ResponseWriter, email string) {
+	s.setCookie(w, deviceCookie, s.deviceMark(email), 365*24*time.Hour)
+}
+
+func (s *server) knowsDevice(r *http.Request, email string) bool {
+	cookie, err := r.Cookie(s.cookieName(deviceCookie))
+	return err == nil && hmac.Equal([]byte(cookie.Value), []byte(s.deviceMark(email)))
+}
+
+func (s *server) mayLogin(r *http.Request, email string) bool {
+	if s.knowsDevice(r, email) {
+		return s.limits.allow("login known "+email, 20, 10*time.Minute)
+	}
+	ip := s.clientIP(r)
+	// The last limit slows guessing one account from many addresses.
+	return s.limits.allow("login "+ip, 30, 10*time.Minute) &&
+		s.limits.allow("login "+ip+" "+email, 10, 10*time.Minute) &&
+		s.limits.allow("login * "+email, 300, time.Hour)
 }
 
 func hashToken(token string) []byte {
@@ -182,12 +228,12 @@ func (s *server) startSession(ctx context.Context, w http.ResponseWriter, userID
 	if _, err := s.db.Exec(ctx, `insert into sessions (token_hash, user_id) values ($1, $2)`, hashToken(token), userID); err != nil {
 		return err
 	}
-	s.setCookie(w, s.cookieName(), token, sessionLife)
+	s.setCookie(w, sessionCookie, token, sessionLife)
 	return nil
 }
 
 func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (session, error) {
-	cookie, err := r.Cookie(s.cookieName())
+	cookie, err := r.Cookie(s.cookieName(sessionCookie))
 	if err != nil {
 		return session{}, errSignedOut
 	}
@@ -208,7 +254,8 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (session, 
 		if _, err := s.db.Exec(r.Context(), `update sessions set used_at = now() where token_hash = $1`, current.hash); err != nil {
 			return session{}, err
 		}
-		s.setCookie(w, s.cookieName(), cookie.Value, sessionLife)
+		s.setCookie(w, sessionCookie, cookie.Value, sessionLife)
+		s.rememberDevice(w, current.user.Email)
 	}
 	return current, nil
 }
@@ -237,7 +284,8 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) error {
 	if err := passwordProblem(in.Password); err != nil {
 		return err
 	}
-	if !s.limits.allow("register "+s.clientIP(r), 10, time.Hour) {
+	if !s.limits.allow("register "+s.clientIP(r), 10, time.Hour) ||
+		!s.limits.allow("register many "+s.clientNetwork(r, 48), 30, time.Hour) {
 		return errSlowDown
 	}
 	u := user{Email: email, HasPassword: true}
@@ -253,6 +301,7 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) error {
 	if err := s.startSession(r.Context(), w, u.ID); err != nil {
 		return err
 	}
+	s.rememberDevice(w, email)
 	writeJSON(w, http.StatusCreated, u)
 	return nil
 }
@@ -263,12 +312,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	ip := s.clientIP(r)
-	// The second limit slows guessing one account from many addresses.
-	if len(email) > 254 || len(in.Password) > 800 ||
-		!s.limits.allow("login "+ip, 30, 10*time.Minute) ||
-		!s.limits.allow("login "+ip+" "+email, 10, 10*time.Minute) ||
-		!s.limits.allow("login * "+email, 100, time.Hour) {
+	if len(email) > 254 || len(in.Password) > 800 || !s.mayLogin(r, email) {
 		return errSlowDown
 	}
 	u := user{Email: email, HasPassword: true}
@@ -287,6 +331,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := s.startSession(r.Context(), w, u.ID); err != nil {
 		return err
 	}
+	s.rememberDevice(w, email)
 	writeJSON(w, http.StatusOK, u)
 	return nil
 }
@@ -300,7 +345,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request, current session)
 	if _, err := s.db.Exec(r.Context(), `delete from sessions where token_hash = $1`, current.hash); err != nil {
 		return err
 	}
-	s.setCookie(w, s.cookieName(), "", 0)
+	s.setCookie(w, sessionCookie, "", 0)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -372,7 +417,8 @@ func (s *server) deleteAccount(w http.ResponseWriter, r *http.Request, current s
 	if _, err := s.db.Exec(r.Context(), `delete from users where id = $1`, current.user.ID); err != nil {
 		return err
 	}
-	s.setCookie(w, s.cookieName(), "", 0)
+	s.setCookie(w, sessionCookie, "", 0)
+	s.setCookie(w, deviceCookie, "", 0)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

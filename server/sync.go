@@ -1,18 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
 const (
-	maxPush      = 4 << 20   // one request
-	maxRow       = 1 << 20   // one row, which may hold a photo
-	maxAccount   = 200 << 20 // everything in an account
+	maxPush    = 4 << 20   // one request
+	maxRow     = 1 << 20   // one row, which may hold a photo
+	maxAccount = 50 << 20  // everything in an account
+	maxHourly  = 200 << 20 // what an account can send in an hour
+	// All accounts together. The disk also holds about 15 backups of this.
+	maxTotal     = 400 << 20
 	maxPushRows  = 500
 	pullRows     = 500
 	pullBytes    = 2 << 20
@@ -22,12 +27,39 @@ const (
 	statusNoRoom = "full"
 )
 
+var errNoSpace = problem{http.StatusInsufficientStorage, "server_full", "The server has no space left. Your changes are safe on this device."}
+
 type change struct {
 	Table string `json:"table"`
 	ID    string `json:"id"`
 	// The revision this change was made on top of; 0 when the row is new.
 	Base int64           `json:"base"`
 	Row  json.RawMessage `json:"row"`
+}
+
+type changeList []change
+
+// UnmarshalJSON stops at the limit: a request can hold a million tiny changes,
+// which would take far more memory than the request itself.
+func (l *changeList) UnmarshalJSON(data []byte) error {
+	*l = nil
+	d := json.NewDecoder(bytes.NewReader(data))
+	if start, err := d.Token(); err != nil || start == nil {
+		return err
+	} else if start != json.Delim('[') {
+		return errors.New("changes is not a list")
+	}
+	for d.More() {
+		if len(*l) == maxPushRows {
+			return problem{http.StatusRequestEntityTooLarge, "too_large", "That is too much data at once."}
+		}
+		var c change
+		if err := d.Decode(&c); err != nil {
+			return err
+		}
+		*l = append(*l, c)
+	}
+	return nil
 }
 
 type result struct {
@@ -39,27 +71,47 @@ type result struct {
 // the same change twice is harmless: the second time it is already in place.
 func (s *server) pushChanges(w http.ResponseWriter, r *http.Request, current session) error {
 	var in struct {
-		Changes []change `json:"changes"`
+		Changes changeList `json:"changes"`
 	}
 	if err := readJSON(w, r, maxPush, &in); err != nil {
 		return err
 	}
-	if len(in.Changes) > maxPushRows {
-		return problem{http.StatusRequestEntityTooLarge, "too_large", "That is too much data at once."}
+	sent := 0
+	for _, c := range in.Changes {
+		sent += len(c.Row)
+	}
+	if !s.limits.spend("push "+current.user.ID, sent, maxHourly, time.Hour) {
+		return errSlowDown
 	}
 	ctx := r.Context()
 	results := make([]result, len(in.Changes))
 	var before, rev, bytes int64
+	var isNew bool
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		// The lock puts an account's changes in a single order, so a reader
 		// never sees a revision before an earlier one.
-		if err := tx.QueryRow(ctx, `select rev, bytes from users where id = $1 for update`, current.user.ID).Scan(&rev, &bytes); err != nil {
+		if err := tx.QueryRow(ctx, `select rev, bytes, created_at > now() - interval '7 days'
+			from users where id = $1 for update`, current.user.ID).Scan(&rev, &bytes, &isNew); err != nil {
 			return err
 		}
 		before = rev
+		var others int64
+		if err := tx.QueryRow(ctx, `select coalesce(sum(bytes), 0) from users where id <> $1`, current.user.ID).Scan(&others); err != nil {
+			return err
+		}
+		// New accounts can't take the last of the space, so a flood of them
+		// doesn't stop everyone else.
+		room := s.maxTotal - others
+		if isNew {
+			room -= s.maxTotal / 2
+		}
 		for i, c := range in.Changes {
+			if len(c.Row) > maxRow { // before decoding it, which takes much more memory
+				results[i].Status = statusBad
+				continue
+			}
 			row, invalid := validate(c.Table, c.ID, c.Row)
-			if len(c.Row) > maxRow || invalid != nil {
+			if invalid != nil {
 				results[i].Status = statusBad
 				continue
 			}
@@ -83,6 +135,9 @@ func (s *server) pushChanges(w http.ResponseWriter, r *http.Request, current ses
 			if grown > maxAccount && grown > bytes {
 				results[i].Status = statusNoRoom
 				continue
+			}
+			if grown > room && grown > bytes {
+				return errNoSpace
 			}
 			rev++
 			var stored int64

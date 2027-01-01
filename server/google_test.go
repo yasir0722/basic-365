@@ -125,3 +125,23 @@ func TestGoogle(t *testing.T) {
 	res.Body.Close()
 	a.must(401, "GET", "/auth/me", nil)
 }
+
+func TestGoogleCookie(t *testing.T) {
+	google := newFakeGoogle(t)
+	s, _ := newTestServer(t, func(c *config) {
+		c.origin = "https://basic365.test"
+		c.googleID, c.googleSecret, c.googleIssuer = "client", "secret", google.URL
+	})
+	rec := httptest.NewRecorder()
+	s.routes().ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/auth/google", nil))
+	cookie := rec.Result().Cookies()[0]
+	if cookie.Name != "__Host-google-signin" || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" {
+		t.Errorf("weak cookie: %v", cookie)
+	}
+	// One planted by another subdomain can't have the prefix, and is ignored.
+	r := httptest.NewRequest("GET", "/api/v1/auth/google/callback?code=c&state=s", nil)
+	r.AddCookie(&http.Cookie{Name: "google-signin", Value: "s.n.v"})
+	if _, err := s.googleUser(r); err == nil || err.Error() != "sign-in expired" {
+		t.Errorf("planted cookie: %v", err)
+	}
+}

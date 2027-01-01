@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -169,6 +170,54 @@ func TestLoginLimit(t *testing.T) {
 	d.must(429, "POST", "/auth/login", credentials{email, goodPassword})
 }
 
+func TestStrangersCannotLockOutTheOwner(t *testing.T) {
+	_, web := newTestServer(t, func(c *config) { c.trustProxy = true })
+	owner := newDevice(t, web)
+	email := owner.join()
+	owner.must(204, "POST", "/auth/logout", nil)
+	guess := func(ip string) int {
+		body, _ := json.Marshal(credentials{email, "wrong wrong wrong"})
+		req, _ := http.NewRequest("POST", web.URL+"/api/v1/auth/login", bytes.NewReader(body))
+		req.Header.Set("X-Forwarded-For", ip)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	var work sync.WaitGroup
+	for network := range 31 {
+		work.Go(func() {
+			for range 10 {
+				guess(fmt.Sprintf("10.0.0.%d", network))
+			}
+		})
+	}
+	work.Wait()
+	expect(t, guess("10.0.1.1"), "429") // guessing is still slowed down
+	owner.must(200, "POST", "/auth/login", credentials{email, goodPassword})
+	// The mark is for one account only, and has a limit of its own.
+	other := newDevice(t, web)
+	other.join()
+	other.must(429, "POST", "/auth/login", credentials{email, "wrong wrong wrong"})
+	for range 19 {
+		owner.must(401, "POST", "/auth/login", credentials{email, "wrong wrong wrong"})
+	}
+	owner.must(429, "POST", "/auth/login", credentials{email, goodPassword})
+}
+
+func TestClientNetworks(t *testing.T) {
+	s := &server{config: config{trustProxy: true}}
+	at := func(ip string, bits int) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Forwarded-For", ip)
+		return s.clientNetwork(r, bits)
+	}
+	expect(t, []string{at("1.2.3.4", 64), at("::ffff:1.2.3.4", 64), at("2001:db8:1:2:aaaa::1", 64), at("2001:db8:1:2:bbbb::2", 64), at("2001:db8:1:3::1", 48), at("nonsense", 64)},
+		"[1.2.3.4 1.2.3.4 2001:db8:1:2:: 2001:db8:1:2:: 2001:db8:1:: 192.0.2.1]")
+}
+
 func TestDeleteAccount(t *testing.T) {
 	s, web := newTestServer(t, nil)
 	a := newDevice(t, web)
@@ -273,6 +322,64 @@ func TestPushChecksRows(t *testing.T) {
 	res.Body.Close()
 	expect(t, res.StatusCode, "200")
 	expect(t, a.must(200, "GET", "/sync/status", nil)["rows"], "2")
+}
+
+func TestUnknownFieldsAreDropped(t *testing.T) {
+	_, web := newTestServer(t, nil)
+	a := newDevice(t, web)
+	a.join()
+	bomb := make([]float64, 20_000)
+	for i := range bomb {
+		bomb[i] = 1e300
+	}
+	record := newChange("r", "", 0, func(r map[string]any) {
+		delete(r, "text")
+		r["activityId"], r["at"], r["timezone"], r["tagIds"], r["note"] = "a", "2026-12-22T01:00:00Z", "UTC", []any{}, ""
+		r["extra"] = bomb
+		r["values"] = []any{map[string]any{"measureId": "m", "kind": "number", "unit": "", "value": 1.5, "extra": bomb}}
+	})
+	record["table"] = "records"
+	expect(t, a.push(newChange("a", "x", 0, func(r map[string]any) { r["extra"] = bomb }), record), "[ok 1 ok 2]")
+	rows := a.must(200, "GET", "/sync/pull?cursor=0", nil)["rows"].([]any)
+	stored, _ := json.Marshal(rows)
+	if len(stored) > 2000 || strings.Contains(string(stored), "extra") || !strings.Contains(string(stored), `"value":1.5`) {
+		t.Errorf("stored %d bytes: %.300s", len(stored), stored)
+	}
+}
+
+func TestPushLimits(t *testing.T) {
+	s, web := newTestServer(t, nil)
+	a := newDevice(t, web)
+	a.join()
+	send := func(body string) int {
+		res, err := a.http.Post(web.URL+"/api/v1/sync/push", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	expect(t, send(`{"changes":[`+strings.Repeat("{},", 1_300_000)+`{}]}`), "413")
+	expect(t, send(`{"changes":5}`), "400")
+	expect(t, send(`{"changes":null}`), "200")
+	expect(t, send(`{}`), "200")
+	expect(t, a.push(newChange("big", "", 0, func(r map[string]any) { r["extra"] = strings.Repeat("x", maxRow) })), "[invalid]")
+
+	// A nearly full server: new accounts are stopped first, and nobody loses what is there.
+	expect(t, a.push(newChange("a", "x", 0, nil)), "[ok 1]")
+	var total int64
+	s.db.QueryRow(t.Context(), `select sum(bytes) from users`).Scan(&total)
+	s.maxTotal = total + 2000
+	long := newChange("b", strings.Repeat("x", 500), 0, nil)
+	expect(t, a.must(507, "POST", "/sync/push", map[string]any{"changes": []any{long}})["error"], "server_full")
+	expect(t, a.push(newChange("a", "", 1, nil)), "[ok 2]") // making it smaller is fine
+	s.db.Exec(t.Context(), `update users set created_at = now() - interval '8 days'`)
+	expect(t, a.push(long), "[ok 3]")
+	s.maxTotal = maxTotal
+
+	id := a.must(200, "GET", "/auth/me", nil)["id"].(string)
+	s.limits.spend("push "+id, maxHourly, maxHourly, time.Hour)
+	a.must(429, "POST", "/sync/push", map[string]any{"changes": []any{long}})
 }
 
 func TestPushChecksMeals(t *testing.T) {

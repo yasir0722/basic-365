@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -45,9 +46,12 @@ func list(max int, c check) check {
 		return ok && len(items) <= max && !slices.ContainsFunc(items, func(item any) bool { return !c(item) })
 	}
 }
+
+// object also removes fields nobody knows, as validate does.
 func object(fields map[string]check) check {
 	return func(v any) bool {
 		o, ok := v.(map[string]any)
+		maps.DeleteFunc(o, func(field string, _ any) bool { return fields[field] == nil })
 		return ok && badField(o, fields) == ""
 	}
 }
@@ -135,15 +139,28 @@ func badField(row map[string]any, fields map[string]check) string {
 	return ""
 }
 
-// validate checks a row and returns it as it should be stored.
+// validate checks a row and returns it as it should be stored: without fields
+// nobody knows. Those could hold numbers such as 1e300, which the database writes
+// out in full, so that a small row comes back 50 times larger.
 func validate(table, rowID string, raw json.RawMessage) (string, error) {
 	fields, known := tables[table]
 	if !known {
 		return "", fmt.Errorf("unknown table %q", table)
 	}
-	var row map[string]any
-	if err := json.Unmarshal(raw, &row); err != nil {
+	var given map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &given); err != nil {
 		return "", err
+	}
+	row := map[string]any{}
+	for field, value := range given {
+		if entity[field] == nil && fields[field] == nil {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(value, &v); err != nil {
+			return "", err
+		}
+		row[field] = v
 	}
 	if row["id"] != rowID {
 		return "", fmt.Errorf("id does not match")

@@ -2,7 +2,7 @@
 # Runs on the server, as root: installs the release it is given on standard input.
 # It is the only thing GitHub's key can run, so the release is treated as untrusted:
 # it can change the app, but nothing else on the server.
-# deploy.sh installs this file. A release from GitHub can't replace it.
+# deploy.sh installs this file and backup.sh. A release from GitHub can't replace them.
 set -euo pipefail
 umask 022
 cd /
@@ -14,22 +14,23 @@ flock -w 300 9 || { echo "Another deployment is still running"; exit 1; }
 
 work=$(mktemp -d /var/tmp/basic365.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-chown basic365 "$work"
-# Unpacked without root rights. Links could point at private files, so none are allowed.
-head -c 100M | runuser -u basic365 -- tar -xzf - -C "$work" --no-same-permissions
+chown nobody "$work"
+# Unpacked without root rights, and not as basic365: the app runs as that user, and
+# could swap a file for a link after the check below. The sizes keep it from filling
+# the disk. Links could point at private files, so none are allowed.
+head -c 100M | runuser -u nobody -- bash -c \
+  'set -o pipefail; gzip -dc | head -c 300M | tar -xf - -C "$1" --no-same-permissions' unpack "$work"
+chown -R root:root "$work"
 if [ -n "$(find "$work" ! -type f ! -type d -print -quit)" ]; then
   echo "The release contains something other than files and folders"; exit 1
 fi
-for file in basic365 backup.sh dist/index.html dist/sw.js; do
+for file in basic365 dist/index.html dist/sw.js; do
   [ -s "$work/$file" ] || { echo "The release has no $file"; exit 1; }
 done
-chown -R root:root "$work"
 find "$work" -type d -exec chmod 755 {} +
 find "$work" -type f -exec chmod 644 {} +
 
 echo "Backing up"
-install -m 755 "$work/backup.sh" $bin/basic365-backup.new
-mv $bin/basic365-backup.new $bin/basic365-backup
 runuser -u basic365 -- $bin/basic365-backup
 
 # index.html and sw.js go last, so nobody gets a page whose files aren't there yet.
@@ -54,8 +55,8 @@ mv $bin/basic365.new $bin/basic365
 # A failed restart is handled by the health check, like a failed start.
 systemctl restart basic365 || true
 if ! healthy; then
-  echo "The new version isn't answering"
-  journalctl -u basic365 -n 20 --no-pager || true
+  # Not shown here, because GitHub's logs are public.
+  echo "The new version isn't answering. On the server, see: journalctl -u basic365"
   if [ -f $bin/basic365.old ]; then
     echo "Going back to the previous version"
     mv $bin/basic365.old $bin/basic365

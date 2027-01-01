@@ -92,7 +92,7 @@ func (s *server) googleCallback(w http.ResponseWriter, r *http.Request) {
 
 // googleUser checks Google's answer and returns the account's id.
 func (s *server) googleUser(r *http.Request) (string, error) {
-	cookie, err := r.Cookie(googleCookie)
+	cookie, err := r.Cookie(s.cookieName(googleCookie))
 	if err != nil {
 		return "", errors.New("sign-in expired")
 	}

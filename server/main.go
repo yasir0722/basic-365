@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -52,6 +53,11 @@ type server struct {
 	limits *limiter
 	google googleProvider
 	push   pusher
+	// Signs the mark of a device that has signed in before.
+	deviceKey []byte
+	maxTotal  int64
+	// Syncing holds megabytes in memory, and the server has few to spare.
+	syncing chan struct{}
 }
 
 func newServer(ctx context.Context, cfg config) (*server, error) {
@@ -66,7 +72,13 @@ func newServer(ctx context.Context, cfg config) (*server, error) {
 		db.Close()
 		return nil, err
 	}
-	s := &server{config: cfg, db: db, limits: newLimiter()}
+	s := &server{config: cfg, db: db, limits: newLimiter(), maxTotal: maxTotal, syncing: make(chan struct{}, 2)}
+	deviceKey, err := keep(ctx, db, "device", rand.Text()+rand.Text())
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	s.deviceKey = []byte(deviceKey)
 	if s.push, err = newPusher(ctx, db, cfg.origin); err != nil {
 		db.Close()
 		return nil, err
@@ -96,6 +108,18 @@ func (s *server) routes() http.Handler {
 		})
 	}
 
+	heavy := func(h func(http.ResponseWriter, *http.Request, session) error) func(http.ResponseWriter, *http.Request, session) error {
+		return func(w http.ResponseWriter, r *http.Request, current session) error {
+			select {
+			case s.syncing <- struct{}{}:
+				defer func() { <-s.syncing }()
+				return h(w, r, current)
+			case <-r.Context().Done():
+				return r.Context().Err()
+			}
+		}
+	}
+
 	handle("GET /api/v1/auth/config", s.authConfig)
 	handle("POST /api/v1/auth/register", s.register)
 	handle("POST /api/v1/auth/login", s.login)
@@ -106,8 +130,8 @@ func (s *server) routes() http.Handler {
 	private("POST /api/v1/auth/password", s.changePassword)
 	private("POST /api/v1/auth/logout", s.logout)
 	private("POST /api/v1/auth/logout-others", s.logoutOthers)
-	private("GET /api/v1/sync/pull", s.pull)
-	private("POST /api/v1/sync/push", s.pushChanges)
+	private("GET /api/v1/sync/pull", heavy(s.pull))
+	private("POST /api/v1/sync/push", heavy(s.pushChanges))
 	private("GET /api/v1/sync/status", s.syncStatus)
 	private("PUT /api/v1/push/subscription", s.subscribe)
 	private("DELETE /api/v1/push/subscription", s.unsubscribe)
@@ -160,6 +184,10 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64, into any) err
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
 		return problem{http.StatusRequestEntityTooLarge, "too_large", "That is too much data at once."}
+	}
+	var known problem
+	if errors.As(err, &known) {
+		return known
 	}
 	if err != nil {
 		return problem{http.StatusBadRequest, "bad_request", "The request could not be read."}

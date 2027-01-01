@@ -54,9 +54,7 @@ func newPusher(ctx context.Context, db *pgxpool.Pool, origin string) (pusher, er
 	if err != nil {
 		return pusher{}, err
 	}
-	var stored string
-	err = db.QueryRow(ctx, `insert into settings values ('vapid', $1)
-		on conflict (key) do update set key = excluded.key returning value`, private+" "+public).Scan(&stored)
+	stored, err := keep(ctx, db, "vapid", private+" "+public)
 	if err != nil {
 		return pusher{}, err
 	}
@@ -290,7 +288,8 @@ func (s *server) planFor(ctx context.Context, userID string, now time.Time) (pla
 		select tbl, data from rows where user_id = $1 and tbl in ('activities', 'schedules') and data->>'deletedAt' is null
 		union all
 		select tbl, data from rows where user_id = $1 and tbl in ('records', 'statuses')
-			and data->>'date' = any($2) and data->>'deletedAt' is null`, userID, days)
+			and data->>'date' = any($2) and data->>'deletedAt' is null
+		limit 5000`, userID, days) // far more than anyone plans, and it fits in memory
 	if err != nil {
 		return p, err
 	}

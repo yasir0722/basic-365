@@ -93,7 +93,7 @@ gh secret set DEPLOY_HOST --body server
 
 Once a deployment has worked, delete `~/.ssh/basic365_deploy`. To cut GitHub off, remove its line from `/root/.ssh/authorized_keys`.
 
-Run `deploy/deploy.sh` yourself after changing `deploy/install.sh`, because GitHub can't replace it. Changes to the nginx, systemd, PostgreSQL and cron files are also copied by hand.
+Run `deploy/deploy.sh` yourself after changing `deploy/install.sh` or `deploy/backup.sh`, because GitHub can't replace them. Changes to the nginx, systemd, PostgreSQL and cron files are also copied by hand.
 
 Secrets such as the Google keys go in `/etc/basic365.env`, owned by root with mode 600.
 
@@ -113,6 +113,8 @@ runuser -u postgres -- dropdb restore_test
 - The app always reads and writes IndexedDB. When signed in, each change also goes into an outbox, with the version it was based on.
 - The server keeps each row as JSON with a revision number, and checks its shape and owner. It accepts a change only if it was based on the latest revision. Sending the same change twice is harmless.
 - Otherwise the app fetches the newer version and merges. Different fields are combined. If both sides changed the same thing, the newer one is used and the other is kept until the user chooses, under Settings → Account.
+- An account can hold 50 MB and all accounts together 400 MB (`server/sync.go`), because 15 or so backups must fit on the disk too. Raise them with the disk.
+- Fields the server doesn't know are dropped.
 - Adding a table or field? Update `web/src/lib/types.ts` **and** `server/validate.go`, and deploy the server first.
 - The schedule and reminder rules exist twice, in `web/src/lib/{schedule,reminders}.ts` and `server/reminders.go`. Change them together.
 
