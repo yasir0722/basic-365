@@ -1,6 +1,5 @@
 <script lang="ts">
   import CalendarCheck from '@lucide/svelte/icons/calendar-check';
-  import Gift from '@lucide/svelte/icons/gift';
   import CalendarDays from '@lucide/svelte/icons/calendar-days';
   import Goal from '@lucide/svelte/icons/goal';
   import Settings from '@lucide/svelte/icons/settings';
@@ -46,9 +45,8 @@
 
   const nav = [
     { href: '#/', label: 'Today', icon: CalendarCheck, on: ['today', 'day'] },
-    { href: '#/goals', label: 'Goals', icon: Goal, on: ['goals'] },
+    { href: '#/goals', label: 'Plans', icon: Goal, on: ['goals', 'wishlist'] },
     { href: '#/calendar', label: 'Calendar', icon: CalendarDays, on: ['calendar'] },
-    { href: '#/wishlist', label: 'Wishlist', icon: Gift, on: ['wishlist'] },
     { href: '#/settings', label: 'Settings', icon: Settings, on: ['settings', 'account', 'activities'] },
   ];
 </script>

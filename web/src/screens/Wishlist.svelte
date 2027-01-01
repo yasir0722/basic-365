@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PlanTabs from '../components/PlanTabs.svelte';
   import WishSheet from '../components/WishSheet.svelte';
   import { store } from '../lib/store.svelte';
   import { attempt, keepStorage, ui } from '../lib/ui.svelte';
@@ -72,7 +73,7 @@
   </li>
 {/snippet}
 
-<h1 class="text-2xl font-semibold tracking-tight">Wishlist</h1>
+<PlanTabs current="Wishlist" />
 
 <form class="mt-5 flex gap-2" onsubmit={add}>
   <label class="flex-1">

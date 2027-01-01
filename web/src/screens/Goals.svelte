@@ -1,6 +1,7 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus';
   import GoalRow from '../components/GoalRow.svelte';
+  import PlanTabs from '../components/PlanTabs.svelte';
   import { goalYears, type GoalState } from '../lib/goals';
   import { store } from '../lib/store.svelte';
 
@@ -17,8 +18,8 @@
   ];
 </script>
 
-<header class="flex items-center justify-between gap-4">
-  <h1 class="text-2xl font-semibold tracking-tight">Goals</h1>
+<header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+  <PlanTabs current="Goals" />
   <a class="btn btn-primary" href="#/goals/new"><Plus size={18} aria-hidden="true" />New goal</a>
 </header>
 
