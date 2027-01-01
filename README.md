@@ -77,6 +77,24 @@ nginx -t && systemctl reload nginx
 certbot --nginx -d basic365.yasirazm.my --redirect
 ```
 
+### Automatic deployment
+
+`.github/workflows/deploy.yml` tests every push and pull request. When `main` passes, it sends the built release to the server, where `deploy/install.sh` backs up the database, installs it and checks that it answers. If it doesn't, the previous API comes back. Database changes aren't undone, so restore the backup if one caused the problem.
+
+GitHub's key can only run that install script. Set it up once, on your own machine, after running `deploy/deploy.sh` at least once:
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "github-actions basic-365" -f ~/.ssh/basic365_deploy
+echo "restrict,command=\"/usr/local/bin/basic365-install\" $(cat ~/.ssh/basic365_deploy.pub)" | ssh root@server '{ echo; cat; } >> ~/.ssh/authorized_keys'
+gh secret set DEPLOY_SSH_KEY < ~/.ssh/basic365_deploy
+ssh-keygen -F server | grep -v '^#' | gh secret set DEPLOY_KNOWN_HOSTS
+gh secret set DEPLOY_HOST --body server
+```
+
+Once a deployment has worked, delete `~/.ssh/basic365_deploy`. To cut GitHub off, remove its line from `/root/.ssh/authorized_keys`.
+
+Run `deploy/deploy.sh` yourself after changing `deploy/install.sh`, because GitHub can't replace it. Changes to the nginx, systemd, PostgreSQL and cron files are also copied by hand.
+
 Secrets such as the Google keys go in `/etc/basic365.env`, owned by root with mode 600.
 
 ### Backups
