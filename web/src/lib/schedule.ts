@@ -9,12 +9,16 @@ export const defaultRule = (): ScheduleRule => ({
   windowMinutes: 60,
 });
 
+/** Two devices can start a schedule on the same day; the one made last wins. The server's reminders agree. */
+const isNewer = (a: Schedule, b: Schedule) =>
+  (a.startsOn.localeCompare(b.startsOn) || a.createdAt.localeCompare(b.createdAt) || (a.id > b.id ? 1 : -1)) > 0;
+
 /** The schedule covering a date; the most recent one wins. */
 export function scheduleOn(schedules: Schedule[], date: DateKey): Schedule | undefined {
   let found: Schedule | undefined;
   for (const s of schedules) {
     if (s.startsOn > date || (s.endsOn && s.endsOn < date)) continue;
-    if (!found || s.startsOn > found.startsOn) found = s;
+    if (!found || isNewer(s, found)) found = s;
   }
   return found;
 }

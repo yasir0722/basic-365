@@ -54,3 +54,9 @@ describe('links', () => {
     }
   });
 });
+
+it('leaves items of other years, or none, out of a year', () => {
+  const list = [wish({ estimatedCost: 10 }), wish({ estimatedCost: 20 }, [2026]), wish({ estimatedCost: 40 }, [2027])];
+  expect(summarise(list, 2027)).toMatchObject({ remaining: 1, estimated: 40 });
+  expect(summarise(list, null)).toMatchObject({ remaining: 3, estimated: 70 });
+});

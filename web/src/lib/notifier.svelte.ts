@@ -56,7 +56,7 @@ class Notifier {
     this.prompts.filter((p) =>
       p.activityId
         ? store.occurrencesOn(p.date).some((o) => o.activity.id === p.activityId && isUnsettled(o.status))
-        : p.date === store.today,
+        : p.late || p.date === store.today,
     ),
   );
 
@@ -86,7 +86,14 @@ class Notifier {
     if (document.visibilityState === 'hidden' && !this.enabled) return;
     const today = store.today;
     const due = store.occurrencesOn(today);
+    const yesterday = addDays(today, -1);
+    const before = store.occurrencesOn(yesterday);
+    const { snoozed } = readState();
     const reminders = [
+      // Snoozed shortly before midnight.
+      ...[...activityReminders(before), ...checkIn(this.checkInTime || null, yesterday, before)]
+        .filter((r) => r.key in snoozed)
+        .map((r) => ({ ...r, late: true })),
       ...activityReminders([...due, ...store.occurrencesOn(addDays(today, 1))]),
       ...checkIn(this.checkInTime || null, today, due),
     ];

@@ -411,6 +411,34 @@ func TestReminders(t *testing.T) {
 	expect(t, at("2026-12-31 07:50"), "[]") // signed out
 }
 
+func TestScheduleClashes(t *testing.T) {
+	now, _ := time.Parse("2006-01-02 15:04", "2027-01-02 08:00")
+	before, at, nine, ended := 0, "08:00", "09:00", "2026-12-31"
+	due := func(archived bool, schedules ...scheduleRow) int {
+		p := plan{
+			activities: []activityRow{{ID: "a", Name: "Jog", Archived: archived, RemindBefore: &before}},
+			schedules:  map[string][]scheduleRow{"a": schedules},
+		}
+		return len(p.due(subscription{timezone: "UTC"}, now))
+	}
+	early := scheduleRow{ID: "z", Kind: "daily", Time: &nine, StartsOn: "2027-01-01", CreatedAt: "2027-01-01T01:00:00.000Z"}
+	late := scheduleRow{ID: "a", Kind: "daily", Time: &at, StartsOn: "2027-01-01", CreatedAt: "2027-01-01T02:00:00.000Z"}
+	old := scheduleRow{ID: "o", Kind: "daily", Time: &at, StartsOn: "2026-12-01", EndsOn: &ended}
+	// The one made last counts, in either order. An archived activity stays quiet.
+	expect(t, []int{due(false, early, late), due(false, late, early), due(true, old, late)}, "[1 1 0]")
+}
+
+func TestPullNamesTheCopy(t *testing.T) {
+	_, web := newTestServer(t, nil)
+	a := newDevice(t, web)
+	a.join()
+	first := a.must(200, "GET", "/sync/pull?cursor=0", nil)["server"]
+	a.push(newChange("2026-12-22", "One", 0, nil))
+	if again := a.must(200, "GET", "/sync/pull?cursor=0", nil)["server"]; first == nil || first == "" || first != again {
+		t.Errorf("%v then %v", first, again)
+	}
+}
+
 func TestNameOn(t *testing.T) {
 	// 1 January 2027 is a Friday.
 	expect(t, []string{nameOn("Zohor", "2027-01-01"), nameOn(" zuhur", "2027-01-01"), nameOn("Asar", "2027-01-01"), nameOn("Zohor", "2027-01-02")},

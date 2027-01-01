@@ -10,6 +10,9 @@ function keyBytes(text: string) {
   return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 
+/** The server forgets a device's reminders with its session, so a new one must be told again. */
+export const forgetPush = () => void (last = '');
+
 /** Asks the server to send this device's reminders. False if it can't. */
 export async function connectPush(checkIn: string | null): Promise<boolean> {
   const manager = (await worker())?.pushManager;

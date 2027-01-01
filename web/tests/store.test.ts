@@ -515,3 +515,32 @@ it('asks how much only for Recite Kahfi, which falls on Fridays', async () => {
   expect(labels('Recite Kahfi')).not.toMatch(/Solat|Sampai/);
   expect(labels('Zohor') + labels('Asar')).not.toMatch(/First 10|Partially/);
 });
+
+it('stops an archived activity even when another device changed its schedule meanwhile', async () => {
+  const id = await add();
+  const rule = store.scheduleOf(id)!;
+  go('2026-12-22T10:00:00');
+  await store.setArchived(id, true);
+  const stray = { ...rule, id: 'stray', startsOn: '2026-12-22', endsOn: null, createdAt: '2026-12-22T01:00:00.000Z' };
+  await store.useVersion('schedules', stray as never);
+  expect(store.occurrencesOn('2026-12-23')).toEqual([]);
+  expect(store.occurrencesOn('2026-12-21')).toHaveLength(1);
+  await store.setArchived(id, false);
+  expect(store.occurrencesOn('2026-12-23')).toHaveLength(1);
+});
+
+it('stores a usable target when the box was emptied before choosing another schedule', async () => {
+  const id = await add({ rule: { ...defaultRule(), target: null } });
+  expect(store.scheduleOf(id)!.target).toBe(3);
+});
+
+it('brings back "skipped" when a tick is undone', async () => {
+  const id = await add();
+  const day = '2026-12-21';
+  await store.setStatus([{ activityId: id, date: day }], 'skipped');
+  const decision = store.decisionOn(id, day);
+  const made = await record(id);
+  expect(store.occurrencesOn(day)[0].status).toBe('completed');
+  await store.undoRecord(made, decision);
+  expect(store.occurrencesOn(day)[0].status).toBe('skipped');
+});

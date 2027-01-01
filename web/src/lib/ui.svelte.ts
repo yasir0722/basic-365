@@ -123,6 +123,7 @@ export function quickRecord(activity: Activity, date: DateKey) {
   if (activity.measures.length > 0 || isKahfi(activity)) return ui.open(activity, date);
   return attemptOnce(`record ${activity.id} ${date}`, async () => {
     const news = watchGoals();
+    const decision = store.decisionOn(activity.id, date);
     const record = await store.saveRecord({
       activityId: activity.id,
       date,
@@ -133,7 +134,7 @@ export function quickRecord(activity: Activity, date: DateKey) {
     });
     ui.say(`${nameOn(activity, date)} recorded${news()}`, [
       { label: 'Add reflection', run: () => ui.open(activity, date, record) },
-      { label: 'Undo', run: () => attempt(() => store.deleteRecord(record)) },
+      { label: 'Undo', run: () => attempt(() => store.undoRecord(record, decision)) },
     ]);
   });
 }

@@ -6,6 +6,8 @@ interface PullReply {
   rows: Incoming[];
   cursor: number;
   more: boolean;
+  /** Changes when the server's data is replaced by a backup. */
+  server?: string;
 }
 interface PushReply {
   results: { status: 'ok' | 'stale' | 'invalid' | 'full'; rev?: number }[];
@@ -21,10 +23,10 @@ export interface SyncResult {
   full: boolean;
 }
 
-async function pullAll(call: Call): Promise<number> {
+async function pullAll(call: Call, user?: string): Promise<number> {
   let received = 0;
   for (let more = true; more; ) {
-    const { cursor } = await readMeta();
+    const { cursor, server } = await readMeta();
     let page: PullReply;
     try {
       page = await call<PullReply>('GET', `/sync/pull?cursor=${cursor}`);
@@ -35,7 +37,14 @@ async function pullAll(call: Call): Promise<number> {
       if (account) await link(account);
       continue;
     }
-    received += await receive(page.rows, page.cursor);
+    if (page.server && page.server !== server) {
+      const { account } = await readMeta();
+      // Restored from a backup, which may lack what this device already sent.
+      if (server && account) await link(account);
+      await setMeta('server', page.server);
+      if (server) continue;
+    }
+    received += await receive(page.rows, page.cursor, user);
     more = page.more;
   }
   return received;
@@ -43,7 +52,8 @@ async function pullAll(call: Call): Promise<number> {
 
 /** Fetches, merges and sends until both sides agree. Safe to interrupt and repeat. */
 export async function syncOnce(call: Call = api): Promise<SyncResult> {
-  let received = await pullAll(call);
+  const user = (await readMeta()).account?.id;
+  let received = await pullAll(call, user);
   const refused = new Set<string>();
   let full = false;
   let stale = 0;
@@ -58,6 +68,7 @@ export async function syncOnce(call: Call = api): Promise<SyncResult> {
         results[i].status === 'ok' ? { change, rev: results[i].rev! } : [],
       ),
       { from: before, to: rev },
+      user,
     );
     batch.forEach(({ stamp }, i) => {
       if (results[i].status === 'invalid' || results[i].status === 'full') refused.add(stamp);
@@ -66,7 +77,7 @@ export async function syncOnce(call: Call = api): Promise<SyncResult> {
     if (results.some((r) => r.status === 'stale')) {
       // Another device got in first. Merging makes the next attempt fit.
       if (++stale > 5) throw new ApiError(0, 'busy', 'Another device is syncing. This will be tried again.');
-      received += await pullAll(call);
+      received += await pullAll(call, user);
     }
   }
   if (refused.size === 0 && !(await readMeta()).verified) await verify(call);

@@ -93,3 +93,12 @@ describe('measurements', () => {
     expect(parseValues([], {}, '')).toEqual({ values: [] });
   });
 });
+
+it('uses the schedule made last when two start on the same day', () => {
+  const at = (id: string, createdAt: string) =>
+    ({ ...defaultRule(), id, createdAt, updatedAt: '', deletedAt: null, activityId: 'a', startsOn: '2026-12-21', endsOn: null }) as Schedule;
+  const early = at('z', '2026-12-21T01:00:00.000Z');
+  const late = at('a', '2026-12-21T02:00:00.000Z');
+  expect(scheduleOn([early, late], '2026-12-22')).toBe(late);
+  expect(scheduleOn([late, early], '2026-12-22')).toBe(late);
+});

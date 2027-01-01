@@ -121,7 +121,11 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request, current session) e
 	}
 	ctx := r.Context()
 	var rev int64
-	if err := s.db.QueryRow(ctx, `select rev from users where id = $1`, current.user.ID).Scan(&rev); err != nil {
+	// A restored table gets a new number. Devices then know that the server may
+	// lack what they sent, and offer everything again.
+	var copyID string
+	if err := s.db.QueryRow(ctx, `select rev, (select oid from pg_database where datname = current_database())::text
+		|| '-' || 'rows'::regclass::oid::text from users where id = $1`, current.user.ID).Scan(&rev, &copyID); err != nil {
 		return err
 	}
 	if cursor > rev {
@@ -152,7 +156,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request, current session) e
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rows": page, "cursor": cursor, "more": more})
+	writeJSON(w, http.StatusOK, map[string]any{"rows": page, "cursor": cursor, "more": more, "server": copyID})
 	return nil
 }
 

@@ -6,6 +6,7 @@ import { HijriCalendar } from './hijri';
 import { byTime, frequentMeals } from './meals';
 import { eventFallsOn, presetEvents } from './observances';
 import {
+  defaultRule,
   isDueOn,
   occurrenceStatus,
   pastDueDates,
@@ -320,7 +321,9 @@ export class Store {
   }
 
   scheduleOf(activityId: string, date: DateKey = this.today) {
-    return scheduleOn(this.#schedules.get(activityId) ?? [], date);
+    const schedules = this.#schedules.get(activityId) ?? [];
+    // Archiving closes every schedule, so an open one was made on another device at the same time.
+    return scheduleOn(this.activity(activityId)?.archived ? schedules.filter((s) => s.endsOn) : schedules, date);
   }
 
   /** The tags to offer, and any in `chosen` so they can be taken off again. */
@@ -424,7 +427,8 @@ export class Store {
       activityId,
       kind: rule.kind,
       days: [...rule.days],
-      target: rule.target,
+      // An emptied box for a schedule that doesn't use it would be refused by the server.
+      target: rule.kind === 'weekly-target' || Number.isInteger(rule.target) ? rule.target : defaultRule().target,
       time: rule.kind === 'daily' || rule.kind === 'weekdays' ? rule.time : null,
       windowMinutes: rule.windowMinutes,
       startsOn: this.today,
@@ -519,7 +523,7 @@ export class Store {
     if (archived) changes.push(...this.#closeSchedules(id));
     else {
       const last = this.lastSchedule(id);
-      if (last) changes.push({ table: 'schedules', row: this.#newSchedule(id, last) });
+      if (last) changes.push(...this.#closeSchedules(id), { table: 'schedules', row: this.#newSchedule(id, last) });
     }
     await this.#commit(changes);
   }
@@ -804,6 +808,16 @@ export class Store {
 
   deleteRecord = (record: ActivityRecord) =>
     this.#commit([{ table: 'records', row: removed(record) }]);
+
+  /** What the user decided about a day, before a record replaces it. */
+  decisionOn = (activityId: string, date: DateKey) => this.#statusBySlot.get(slot(activityId, date));
+
+  /** Takes back a new record, and brings back the decision it replaced. */
+  undoRecord = (record: ActivityRecord, decision?: ActivityStatus) =>
+    this.#commit([
+      { table: 'records', row: removed(record) },
+      ...(decision ? [{ table: 'statuses', row: touched(decision) } as Change] : []),
+    ]);
 
   restoreRecord = (record: ActivityRecord) =>
     this.#commit([{ table: 'records', row: touched({ ...record, deletedAt: null }) }]);

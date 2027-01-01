@@ -11,6 +11,8 @@ export interface Reminder {
   date: DateKey;
   /** Absent for the daily check-in. */
   activityId?: string;
+  /** Snoozed yesterday, past midnight. */
+  late?: boolean;
 }
 
 export interface ReminderState {

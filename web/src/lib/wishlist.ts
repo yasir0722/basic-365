@@ -53,7 +53,7 @@ const sum = (amounts: (number | null)[]) =>
  * count only in the later year, and spending counts in the year it happened.
  */
 export function summarise(views: WishView[], year: number | null): WishSummary {
-  const open = views.filter((v) => isOpen(v.item) && (year === null || !carriedTo(v, year)));
+  const open = views.filter((v) => isOpen(v.item) && (year === null || (v.years.includes(year) && !carriedTo(v, year))));
   const bought = views.filter(
     (v) =>
       v.item.status === 'purchased' &&

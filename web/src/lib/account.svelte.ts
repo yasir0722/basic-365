@@ -1,7 +1,7 @@
 import { api, ApiError } from './api';
-import { forgetConflict, isPaused, link, pauseSync, readMeta, setMeta, unlink, type Conflict, type LinkedAccount } from './db';
+import { forgetConflict, isPaused, StorageBusy, link, pauseSync, readMeta, setMeta, unlink, type Conflict, type LinkedAccount } from './db';
 import { notifier } from './notifier.svelte';
-import { connectPush, disconnectPush } from './push';
+import { connectPush, disconnectPush, forgetPush } from './push';
 import { store } from './store.svelte';
 import { syncOnce } from './sync';
 import { ui } from './ui.svelte';
@@ -64,7 +64,16 @@ class Account {
   );
 
   async start() {
-    await this.#refresh();
+    for (;;) {
+      try {
+        await this.#refresh();
+        break;
+      } catch (error) {
+        // Another window has the data for now. Giving up would leave sync off until a reload.
+        if (!(error instanceof StorageBusy)) throw error;
+        await new Promise((done) => setTimeout(done, 2000));
+      }
+    }
     if (location.hash.startsWith('#/account/')) await this.#returnFromGoogle();
     store.onchange = () => this.#soon();
     if (this.user) this.sync();
@@ -166,6 +175,7 @@ class Account {
     this.#enter(await api<LinkedAccount>('POST', '/auth/login', { email, password }));
 
   async #enter(user: LinkedAccount) {
+    forgetPush();
     const linked = (await readMeta()).account;
     if (linked && linked.id !== user.id) {
       // Joining would mix two people's data.
@@ -212,6 +222,7 @@ class Account {
 
   async #leave(erase: boolean) {
     clearTimeout(this.#timer);
+    this.#stop.abort();
     await exclusively(() => unlink(erase));
     await disconnectPush();
     this.pushOn = false;

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -164,9 +165,12 @@ func (s *server) runJobs(ctx context.Context) {
 type activityRow struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
+	Archived     bool   `json:"archived"`
 	RemindBefore *int   `json:"remindBefore"`
 }
 type scheduleRow struct {
+	ID         string  `json:"id"`
+	CreatedAt  string  `json:"createdAt"`
 	ActivityID string  `json:"activityId"`
 	Kind       string  `json:"kind"`
 	Days       []int   `json:"days"`
@@ -182,17 +186,27 @@ type plan struct {
 	settled    map[string]bool // "activity:date" that is recorded, missed or skipped
 }
 
-func (p plan) open(activity, day string) *scheduleRow {
+// newer says which of two schedules counts. Two devices can start one on the same
+// day; the one made last wins, as in the app.
+func (sc scheduleRow) newer(than *scheduleRow) bool {
+	return cmp.Or(cmp.Compare(sc.StartsOn, than.StartsOn), cmp.Compare(sc.CreatedAt, than.CreatedAt), cmp.Compare(sc.ID, than.ID)) > 0
+}
+
+func (p plan) open(a activityRow, day string) *scheduleRow {
 	var found *scheduleRow
-	for i, sc := range p.schedules[activity] {
+	for i, sc := range p.schedules[a.ID] {
 		if sc.StartsOn > day || (sc.EndsOn != nil && *sc.EndsOn < day) {
 			continue
 		}
-		if found == nil || sc.StartsOn > found.StartsOn {
-			found = &p.schedules[activity][i]
+		// Archiving closes every schedule; this one came from another device meanwhile.
+		if a.Archived && sc.EndsOn == nil {
+			continue
+		}
+		if found == nil || sc.newer(found) {
+			found = &p.schedules[a.ID][i]
 		}
 	}
-	if found == nil || p.settled[activity+":"+day] {
+	if found == nil || p.settled[a.ID+":"+day] {
 		return nil
 	}
 	t, _ := time.Parse(time.DateOnly, day)
@@ -230,7 +244,7 @@ func (p plan) due(sub subscription, now time.Time) []notification {
 	today := local.Format(time.DateOnly)
 	open := 0
 	for _, a := range p.activities {
-		if p.open(a.ID, today) != nil {
+		if p.open(a, today) != nil {
 			open++
 		}
 		if a.RemindBefore == nil {
@@ -238,7 +252,7 @@ func (p plan) due(sub subscription, now time.Time) []notification {
 		}
 		// Tomorrow too: a reminder may come before midnight.
 		for i, day := range []string{today, local.AddDate(0, 0, 1).Format(time.DateOnly)} {
-			sc := p.open(a.ID, day)
+			sc := p.open(a, day)
 			if sc == nil || sc.Time == nil || !ready(day, *sc.Time, *a.RemindBefore) {
 				continue
 			}

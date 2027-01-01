@@ -47,6 +47,8 @@ interface Pending {
   base: Entity | null;
   /** New for every edit, so one made while sending isn't mistaken for sent. */
   stamp: string;
+  /** Versions sent without an answer so far. The server may have saved one of them. */
+  sent?: Entity[];
 }
 export interface Conflict {
   key: string;
@@ -273,7 +275,7 @@ export async function write(changes: Change[]): Promise<Change[]> {
       if (linked) {
         const waiting: Pending | undefined = await got(store('outbox').get(key));
         const base = waiting ? waiting.base : (current ?? null);
-        store('outbox').put({ key, table, id: row.id, base, stamp: crypto.randomUUID() } satisfies Pending);
+        store('outbox').put({ key, table, id: row.id, base, stamp: crypto.randomUUID(), sent: waiting?.sent } satisfies Pending);
       }
       store(table).put(row);
     }
@@ -291,6 +293,8 @@ export async function readMeta(): Promise<{
   verified: boolean;
   waiting: number;
   conflicts: Conflict[];
+  /** Which copy of the server's data the cursor belongs to. */
+  server: string | null;
 }> {
   return transact([...SYNC_STORES], async (store) => {
     const value = async (key: string) => (await got(store('meta').get(key)))?.value;
@@ -300,11 +304,12 @@ export async function readMeta(): Promise<{
       verified: (await value('verified')) ?? false,
       waiting: await got(store('outbox').count()),
       conflicts: await got(store('conflicts').getAll()),
+      server: (await value('server')) ?? null,
     };
   }, { mode: 'readonly' });
 }
 
-export const setMeta = (key: 'account' | 'verified', value: unknown) =>
+export const setMeta = (key: 'account' | 'verified' | 'server', value: unknown) =>
   transact(['meta'], async (store) => void store('meta').put({ key, value }));
 
 /** Ties this device to an account and queues everything on it for upload. */
@@ -338,21 +343,35 @@ export const outgoing = (skip: Set<string>, maxRows = 300, maxLength = 1_500_000
       length += JSON.stringify(row).length;
       if (list.length && (list.length >= maxRows || length > maxLength)) break;
       const base = (await got(store('revs').get(p.key)))?.rev ?? 0;
+      // A lost reply must not make our own change look like someone else's.
+      store('outbox').put({ ...p, sent: [...(p.sent ?? []), row].slice(-3) } satisfies Pending);
       list.push({ key: p.key, stamp: p.stamp, table: p.table, id: p.id, base, row });
     }
     return list;
-  }, { mode: 'readonly', sync: true });
+  }, { sync: true });
+
+/** Stops a sync that outlived its account, so nothing comes back after signing out. */
+async function stillLinked(store: (name: string) => IDBObjectStore, user?: string) {
+  if (!user) return;
+  const account: LinkedAccount | undefined = (await got(store('meta').get('account')))?.value;
+  if (account?.id !== user) throw new Error('This device has left the account');
+}
 
 /** Marks changes as received by the server. */
-export const settle = (sent: { change: Outgoing; rev: number }[], cursor: { from: number; to: number }) =>
+export const settle = (
+  sent: { change: Outgoing; rev: number }[],
+  cursor: { from: number; to: number },
+  user?: string,
+) =>
   transact([...SYNC_STORES], async (store) => {
+    await stillLinked(store, user);
     for (const { change, rev } of sent) {
       store('revs').put({ key: change.key, rev });
       const waiting: Pending | undefined = await got(store('outbox').get(change.key));
       if (!waiting) continue;
       if (waiting.stamp === change.stamp) store('outbox').delete(change.key);
       // Edited again while it was being sent: that edit builds on this version.
-      else store('outbox').put({ ...waiting, base: change.row });
+      else store('outbox').put({ ...waiting, base: change.row, sent: undefined });
     }
     // Nobody else changed anything in between, so there is nothing to fetch.
     const current = (await got(store('meta').get('cursor')))?.value ?? 0;
@@ -360,8 +379,9 @@ export const settle = (sent: { change: Outgoing; rev: number }[], cursor: { from
   }, { sync: true });
 
 /** Saves changes from the server, merging them with any made here. */
-export const receive = (rows: Incoming[], cursor: number): Promise<number> =>
+export const receive = (rows: Incoming[], cursor: number, user?: string): Promise<number> =>
   transact(SYNCED, async (store) => {
+    await stillLinked(store, user);
     let changed = 0;
     for (const { table, id, rev, row: theirs } of rows) {
       if (!TABLES.includes(table)) continue;
@@ -377,10 +397,11 @@ export const receive = (rows: Incoming[], cursor: number): Promise<number> =>
         changed++;
         continue;
       }
-      const { row, other } = merge(table, waiting.base, mine, theirs);
+      const ours = waiting.sent?.some((sent) => sameContent(sent, theirs));
+      const { row, other } = merge(table, ours ? theirs : waiting.base, mine, theirs);
       if (other) store('conflicts').put({ key, table, other } satisfies Conflict);
       if (sameContent(row, theirs)) store('outbox').delete(key);
-      else store('outbox').put({ ...waiting, base: theirs, stamp: crypto.randomUUID() } satisfies Pending);
+      else store('outbox').put({ ...waiting, base: theirs, stamp: crypto.randomUUID(), sent: undefined } satisfies Pending);
       store(table).put(row);
       changed++;
     }

@@ -18,7 +18,7 @@
     const activity = reminder.activityId && store.activity(reminder.activityId);
     notifier.dismiss(reminder);
     if (activity && reminder.date <= store.today) quickRecord(activity, reminder.date);
-    else ui.go(activity ? `/day/${reminder.date}` : '/');
+    else ui.go(activity || reminder.late ? `/day/${reminder.date}` : '/');
   }
 </script>
 
@@ -37,7 +37,7 @@
       </div>
       <div class="ml-5 flex gap-2">
         <button class="btn-text" onclick={() => act(reminder)}
-          >{!reminder.activityId ? 'Open today' : reminder.date > store.today ? 'View' : 'Record'}</button
+          >{!reminder.activityId ? (reminder.late ? 'Open that day' : 'Open today') : reminder.date > store.today ? 'View' : 'Record'}</button
         >
         <button class="btn-text" onclick={() => notifier.snooze(reminder)}>In 10 minutes</button>
       </div>

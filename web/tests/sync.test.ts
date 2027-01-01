@@ -12,6 +12,8 @@ class FakeServer {
   before: (path: string) => void | Promise<void> = () => {};
   /** Drops the reply after handling it, like a connection that breaks. */
   loseReply = false;
+  /** Changes when a backup is restored. */
+  copy = '1';
   invalid = (_row: any) => false;
   /** Each device has its own copy of this class and only recognises that one. */
   ApiError: any = Error;
@@ -32,7 +34,7 @@ class FakeServer {
       if (cursor > this.rev) throw new this.ApiError(409, 'cursor_ahead', '');
       const newer = [...this.rows.values()].filter((r) => r.rev > cursor).sort((a, b) => a.rev - b.rev);
       const rows = newer.slice(0, 5);
-      return { rows, cursor: rows.at(-1)?.rev ?? cursor, more: newer.length > 5 };
+      return { rows, cursor: rows.at(-1)?.rev ?? cursor, more: newer.length > 5, server: this.copy };
     }
     this.pushes++;
     const before = this.rev;
@@ -318,4 +320,46 @@ it('does not call it a clash when a cleared reflection is written again', async 
   await a.edit((s) => s.saveReflection('2026-12-22', 'One'));
   expect(a.store.reflection('2026-12-22')).toBe('One');
   expect((await a.db.readMeta()).conflicts).toEqual([]);
+});
+
+it('does not mistake its own change for another device when the reply was lost', async () => {
+  const { a, b, id } = await pair();
+  await a.edit(rename(id, 'Boots'));
+  server.loseReply = true;
+  await expect(a.sync()).rejects.toThrow('connection lost');
+  await a.edit(rename(id, 'Trainers'));
+  await a.sync();
+  await b.sync();
+  for (const d of [a, b]) {
+    expect(d.store.wish(id)?.item.title).toBe('Trainers');
+    expect((await d.db.readMeta()).conflicts).toEqual([]);
+  }
+});
+
+it('sends everything again after a restore, even when another device has caught up', async () => {
+  const { a, b, id } = await pair();
+  const backup = structuredClone([...server.rows]);
+  const { rev } = server;
+  await a.edit(rename(id, 'Boots'));
+  await a.sync();
+  server.rows = new Map(backup);
+  server.rev = rev;
+  server.copy = '2';
+  // The other device moves the server past what this one has seen.
+  for (const title of ['One', 'Two', 'Three']) await b.edit((s) => s.addWish(title, null));
+  await b.sync();
+  await a.sync();
+  expect(server.rows.get(`wishes/${id}`)?.row.title).toBe('Boots');
+  expect(a.store.wishes).toHaveLength(4);
+});
+
+it('lets nothing back in once the account has been left', async () => {
+  const { a, id } = await pair();
+  const row = server.rows.get(`wishes/${id}`)!;
+  await a.db.unlink(true);
+  await expect(a.db.receive([{ ...row, rev: 99 } as never], 99, 'u')).rejects.toThrow('left the account');
+  await expect(a.db.settle([], { from: 0, to: 9 }, 'u')).rejects.toThrow('left the account');
+  await a.store.reload();
+  expect(a.store.wishes).toEqual([]);
+  expect((await a.db.readMeta()).cursor).toBe(0);
 });
