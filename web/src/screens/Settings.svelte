@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Download from '@lucide/svelte/icons/download';
   import SyncStatus from '../components/SyncStatus.svelte';
   import { account } from '../lib/account.svelte';
@@ -42,7 +43,15 @@
 
 <h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
 
-<section class="mt-6">
+<a class="panel mt-6 flex min-h-14 items-center gap-3 px-4 py-2" href="#/activities">
+  <span class="min-w-0 flex-1">
+    <span class="block font-medium">Activities</span>
+    <span class="block text-sm text-muted">Add, edit or archive what you track</span>
+  </span>
+  <ChevronRight size={18} class="shrink-0 text-muted" aria-hidden="true" />
+</a>
+
+<section class="mt-8">
   <h2 class="heading">Account</h2>
   {#if account.user}
     <p class="mt-1 break-words text-muted">{account.user.email}</p>

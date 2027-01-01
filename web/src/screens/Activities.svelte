@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ArrowLeft from '@lucide/svelte/icons/arrow-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Plus from '@lucide/svelte/icons/plus';
   import { describeMeasures } from '../lib/measures';
@@ -31,7 +32,8 @@
   </li>
 {/snippet}
 
-<header class="flex items-center justify-between gap-4">
+<a class="btn-text -ml-2" href="#/settings"><ArrowLeft size={18} aria-hidden="true" />Settings</a>
+<header class="mt-2 flex items-center justify-between gap-4">
   <h1 class="text-2xl font-semibold tracking-tight">Activities</h1>
   <a class="btn btn-primary" href="#/activities/new"><Plus size={18} aria-hidden="true" />New activity</a>
 </header>
