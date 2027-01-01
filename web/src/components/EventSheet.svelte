@@ -3,7 +3,7 @@
   import { formatHijri, HIJRI_MONTHS } from '../lib/hijri';
   import { store } from '../lib/store.svelte';
   import type { CalendarEvent, DateKey } from '../lib/types';
-  import { attempt, keepStorage, ui } from '../lib/ui.svelte';
+  import { attempt, attemptOnce, keepStorage, ui } from '../lib/ui.svelte';
   import Sheet from './Sheet.svelte';
 
   let { date, event: given, onclose }: { date: DateKey; event?: CalendarEvent; onclose: () => void } = $props();
@@ -24,7 +24,7 @@
       error = title.trim() ? 'Choose a date.' : 'Give the event a name.';
       return;
     }
-    if (await attempt(() => store.saveEvent({ title, date: on, repeats, note }, existing))) {
+    if (await attemptOnce('event', () => store.saveEvent({ title, date: on, repeats, note }, existing))) {
       keepStorage();
       close();
       ui.say(existing ? 'Changes saved' : `${title.trim()} added`);

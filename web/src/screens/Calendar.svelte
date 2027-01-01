@@ -242,7 +242,7 @@
 <section class="mt-8">
   <h2 class="heading mb-2">Coming up</h2>
   <ul class="panel divide-y divide-line">
-    {#each upcoming as item (item.date + item.title)}
+    {#each upcoming as item, i (i)}
       <li>
         <button
           class="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-2 text-left"

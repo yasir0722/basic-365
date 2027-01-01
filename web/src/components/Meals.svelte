@@ -3,7 +3,7 @@
   import { timeKey } from '../lib/dates';
   import { store } from '../lib/store.svelte';
   import type { DateKey, Meal } from '../lib/types';
-  import { attempt, keepStorage, ui } from '../lib/ui.svelte';
+  import { attempt, attemptOnce, keepStorage, ui } from '../lib/ui.svelte';
   import MealSheet from './MealSheet.svelte';
 
   // Mounted fresh for each date.
@@ -15,7 +15,7 @@
 
   function add(what: string) {
     if (!what.trim()) return;
-    return attempt(async () => {
+    return attemptOnce('meal', async () => {
       // On past days the time isn't known, and isn't worth asking for.
       const time = date === store.today ? timeKey(new Date()) : null;
       const meal = await store.saveMeal({ date, time, text: what });

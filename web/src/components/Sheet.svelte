@@ -1,7 +1,7 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x';
   import { onMount, type Snippet } from 'svelte';
-  import { ui } from '../lib/ui.svelte';
+  import SheetNotice from './SheetNotice.svelte';
 
   interface Props {
     title: string;
@@ -34,7 +34,5 @@
     >
   </header>
   {@render children(() => dialog.close())}
-  {#if ui.toast?.problem}
-    <p role="alert" class="sticky bottom-0 mt-4 rounded-xl bg-ink px-4 py-3 text-[15px] text-bg">{ui.toast.text}</p>
-  {/if}
+  <SheetNotice />
 </dialog>

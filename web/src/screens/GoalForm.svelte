@@ -100,7 +100,7 @@
     if (error) return;
     saving = true;
     await attempt(async () => {
-      const id = await store.saveGoal(input, ids, existing);
+      const id = await store.saveGoal(input, ids, existing, original?.activities.map((a) => a.id));
       keepStorage();
       ui.say(existing ? 'Changes saved' : `${title.trim()} added`);
       ui.go(`/goals/${id}`, true);

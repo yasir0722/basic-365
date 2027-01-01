@@ -2,7 +2,7 @@
   import PlanTabs from '../components/PlanTabs.svelte';
   import WishSheet from '../components/WishSheet.svelte';
   import { store } from '../lib/store.svelte';
-  import { attempt, keepStorage, ui } from '../lib/ui.svelte';
+  import { attempt, attemptOnce, keepStorage, ui } from '../lib/ui.svelte';
   import { byPriority, carriedTo, formatMoney, isOpen, PRIORITIES, STATUSES, summarise, type WishView } from '../lib/wishlist';
 
   const thisYear = $derived(Number(store.today.slice(0, 4)));
@@ -32,7 +32,7 @@
   async function add(event: SubmitEvent) {
     event.preventDefault();
     if (!title.trim()) return;
-    await attempt(async () => {
+    await attemptOnce('wish', async () => {
       const item = await store.addWish(title, year);
       title = '';
       keepStorage();

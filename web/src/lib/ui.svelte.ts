@@ -1,5 +1,5 @@
 import { timeKey } from './dates';
-import { StorageBusy } from './db';
+import { Outdated, StorageBusy } from './db';
 import { store } from './store.svelte';
 import type { Activity, ActivityRecord, DateKey, FastingRecord } from './types';
 
@@ -7,7 +7,7 @@ interface Toast {
   text: string;
   actions: { label: string; run: () => void }[];
   /** Also shown inside an open sheet, which would cover it. */
-  problem?: boolean;
+  inSheet?: boolean;
 }
 
 class Ui {
@@ -29,10 +29,10 @@ class Ui {
     else location.hash = path;
   }
 
-  say(text: string, actions: Toast['actions'] = [], problem = false) {
+  say(text: string, actions: Toast['actions'] = [], inSheet = false) {
     clearTimeout(this.#timer);
-    this.toast = { text, actions, problem };
-    this.#timer = setTimeout(() => (this.toast = null), problem ? 12_000 : actions.length ? 7000 : 4000);
+    this.toast = { text, actions, inSheet };
+    this.#timer = setTimeout(() => (this.toast = null), inSheet ? 12_000 : actions.length ? 7000 : 4000);
   }
 
   hush() {
@@ -50,17 +50,40 @@ export const ui = new Ui();
 
 /** Runs a change and tells the user if it could not be saved. */
 export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined> {
+  let notice: Toast | null = null;
+  const slow = setTimeout(() => {
+    ui.say('Still saving…', [], true);
+    notice = ui.toast;
+  }, 1000);
   try {
-    return await work();
+    const result = await work();
+    if (notice && ui.toast === notice) ui.hush();
+    return result;
   } catch (error) {
     console.error(error);
     ui.say(
-      error instanceof StorageBusy
+      error instanceof Outdated
+        ? 'That wasn’t saved, because Basic 365 was updated in another window. Copy what you typed, then reload this page.'
+        : error instanceof StorageBusy
         ? 'That wasn’t saved, because another Basic 365 window or tab is using your data. Close the others, then try again.'
         : 'That wasn’t saved. Your browser’s storage may be full or blocked.',
       [],
       true,
     );
+  } finally {
+    clearTimeout(slow);
+  }
+}
+
+const running = new Set<string>();
+/** Like `attempt`, for adding something: taps while it is still being saved don't add it again. */
+export async function attemptOnce<T>(what: string, work: () => Promise<T>): Promise<T | undefined> {
+  if (running.has(what)) return;
+  running.add(what);
+  try {
+    return await attempt(work);
+  } finally {
+    running.delete(what);
   }
 }
 
@@ -97,7 +120,7 @@ export function removeFastWithUndo(fast: FastingRecord) {
 /** Records in one tap when there is nothing to measure; otherwise asks. */
 export function quickRecord(activity: Activity, date: DateKey) {
   if (activity.measures.length > 0) return ui.open(activity, date);
-  return attempt(async () => {
+  return attemptOnce(`record ${activity.id} ${date}`, async () => {
     const news = watchGoals();
     const record = await store.saveRecord({
       activityId: activity.id,

@@ -22,7 +22,17 @@ export const TABLES: TableName[] = [
   'meals',
 ];
 
-export type Change = { [T in TableName]: { table: T; row: Tables[T] } }[TableName];
+export type Change = {
+  [T in TableName]: {
+    table: T;
+    row: Tables[T];
+    /**
+     * The version a form started from, or null for none. What was saved since
+     * then, by sync or another tab, is merged in instead of overwritten.
+     */
+    from?: Tables[T] | null;
+  };
+}[TableName];
 export type Snapshot = { [T in TableName]: Tables[T][] };
 
 // Bookkeeping for sync. Guests never write to these.
@@ -68,6 +78,11 @@ const keyOf = (table: string, id: string) => `${table}/${id}`;
 
 let connection: Promise<IDBDatabase> | null = null;
 
+/** A newer version of the app has changed the database, so this page can't use it any more. */
+export class Outdated extends Error {}
+let tellOutdated = () => {};
+export const whenOutdated = (tell: () => void) => void (tellOutdated = tell);
+
 function open(): Promise<IDBDatabase> {
   connection ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(NAME, VERSION);
@@ -88,14 +103,19 @@ function open(): Promise<IDBDatabase> {
     request.onsuccess = () => {
       const db = request.result;
       // Let another tab running a newer version upgrade; reopen when next needed.
-      db.onversionchange = () => {
+      db.onversionchange = (event) => {
         db.close();
         connection = null;
+        if (event.newVersion) tellOutdated();
       };
       db.onclose = () => (connection = null);
       resolve(db);
     };
-    request.onerror = () => reject(request.error);
+    request.onerror = () => {
+      if (request.error?.name !== 'VersionError') return reject(request.error);
+      tellOutdated();
+      reject(new Outdated('The database belongs to a newer version'));
+    };
   }).catch((error) => {
     connection = null;
     throw error;
@@ -167,12 +187,13 @@ async function transact<T>(
   const wait = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      busy = true;
       try {
         tx?.abort();
       } catch {
-        // It had just finished.
+        // Too late to stop: it is being saved, so the real outcome follows.
+        return;
       }
+      busy = true;
       stop(giveUp);
     }, patience.ms);
   };
@@ -225,21 +246,38 @@ async function complete<T>(
   return result;
 }
 
-/** Writes every change or none of them, and queues them when signed in. */
-export async function write(changes: Change[]): Promise<void> {
-  if (changes.length === 0) return;
+/**
+ * Writes every change or none of them, and queues them when signed in.
+ * Returns the rows as stored, which may include edits merged from elsewhere.
+ */
+export async function write(changes: Change[]): Promise<Change[]> {
+  if (changes.length === 0) return [];
   const tables = [...new Set(changes.map((c) => c.table))];
-  await transact([...tables, 'outbox', 'meta'], async (store) => {
+  return transact([...tables, 'outbox', 'conflicts', 'meta'], async (store) => {
+    const stored: Change[] = [];
     const linked = await got(store('meta').get('account'));
-    for (const { table, row } of changes) {
+    for (const { table, row: wanted, from } of changes) {
+      const key = keyOf(table, wanted.id);
+      const current: Entity | undefined = await got(store(table).get(wanted.id));
+      let row: Entity = wanted;
+      if (current && from !== undefined) {
+        const merged = merge<Entity>(table, from, wanted, current);
+        row = merged.row;
+        // Something already deleted when a new one was started is not a clash.
+        if (linked && merged.other && (from || !merged.other.deletedAt)) {
+          store('conflicts').put({ key, table, other: merged.other } satisfies Conflict);
+        }
+      }
+      stored.push({ table, row } as Change);
+      if (row === current) continue;
       if (linked) {
-        const key = keyOf(table, row.id);
         const waiting: Pending | undefined = await got(store('outbox').get(key));
-        const base = waiting ? waiting.base : ((await got(store(table).get(row.id))) ?? null);
+        const base = waiting ? waiting.base : (current ?? null);
         store('outbox').put({ key, table, id: row.id, base, stamp: crypto.randomUUID() } satisfies Pending);
       }
       store(table).put(row);
     }
+    return stored;
   });
 }
 

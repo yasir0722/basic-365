@@ -7,6 +7,7 @@
   import { store } from '../lib/store.svelte';
   import type { Activity, ActivityRecord, DateKey, Measure, ReflectionTag } from '../lib/types';
   import { attempt, keepStorage, removeWithUndo, suggestedTime, ui, watchGoals } from '../lib/ui.svelte';
+  import SheetNotice from './SheetNotice.svelte';
 
   interface Props {
     activity: Activity;
@@ -75,7 +76,10 @@
       return;
     }
     saving = true;
-    if (newTagKind && newTag.trim()) await addTag();
+    if (newTagKind && newTag.trim() && !(await addTag())) {
+      saving = false;
+      return;
+    }
     const news = watchGoals();
     const saved = await attempt(() =>
       store.saveRecord(
@@ -104,12 +108,13 @@
 
   async function addTag() {
     const kind = newTagKind;
-    if (!kind || !newTag.trim()) return;
+    if (!kind || !newTag.trim()) return false;
     const id = await attempt(() => store.addTag(newTag, kind, activity.categoryId));
-    if (!id) return;
+    if (!id) return false;
     if (!tagIds.includes(id)) tagIds.push(id);
     newTag = '';
     newTagKind = null;
+    return true;
   }
 </script>
 
@@ -240,4 +245,5 @@
       </div>
     {/if}
   </form>
+  <SheetNotice />
 </dialog>

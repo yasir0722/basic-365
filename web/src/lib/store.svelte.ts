@@ -1,5 +1,5 @@
-import { addDays, dateKey, toMoment, weekDates } from './dates';
-import { readAll, TABLES, write, type Change, type Snapshot } from './db';
+import { addDays, dateKey, timeKey, toMoment, weekDates } from './dates';
+import { readAll, TABLES, whenOutdated, write, type Change, type Snapshot } from './db';
 import { goalProgress, type GoalProgress } from './goals';
 import type { Completion } from './heatmap';
 import { HijriCalendar } from './hijri';
@@ -59,6 +59,7 @@ export interface RecordInput {
   note: string;
 }
 
+type Reflection = Tables['reflections'];
 export type GoalInput = Omit<Goal, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt'>;
 
 export interface GoalView {
@@ -98,6 +99,12 @@ function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
   return map;
 }
 
+/** The list now, with only the changes the user made to the one they saw. */
+const applied = <T>(now: T[], seen: T[], wanted: T[]) => [
+  ...now.filter((x) => wanted.includes(x) || !seen.includes(x)),
+  ...wanted.filter((x) => !now.includes(x) && !seen.includes(x)),
+];
+
 const slot = (activityId: string, date: DateKey) => `${activityId}:${date}`;
 
 const created = (id: string = crypto.randomUUID()) => {
@@ -113,6 +120,8 @@ const removed = <T extends object>(row: T) => {
 /** Everything the interface shows, held in memory and mirrored to IndexedDB. */
 export class Store {
   ready = $state(false);
+  /** Another window runs a newer version, so nothing can be saved here until it reloads. */
+  outdated = $state(false);
   now = $state.raw(new Date());
   #data = $state.raw<Snapshot>(empty());
   #channel: BroadcastChannel | null = null;
@@ -246,6 +255,7 @@ export class Store {
 
   /** Keeps the clock current and follows changes made in other tabs. */
   watch() {
+    whenOutdated(() => (this.outdated = true));
     const tick = () => (this.now = new Date());
     const timer = setInterval(tick, 20_000);
     // Reading while hidden could leave the data locked if the phone suspends this page.
@@ -272,10 +282,10 @@ export class Store {
 
   async #commit(changes: Change[]) {
     if (changes.length === 0) return;
-    await write(changes);
+    const stored = await write(changes);
     const next = { ...this.#data };
     for (const table of TABLES) {
-      const rows = changes.filter((c) => c.table === table).map((c) => c.row);
+      const rows = stored.filter((c) => c.table === table).map((c) => c.row);
       if (rows.length === 0) continue;
       const byId = new Map<string, unknown>(next[table].map((r) => [r.id, r]));
       for (const row of rows) byId.set(row.id, row);
@@ -285,6 +295,7 @@ export class Store {
     this.now = new Date();
     this.announce();
     this.onchange();
+    return stored;
   }
 
   // Reading
@@ -463,6 +474,8 @@ export class Store {
       rule: ScheduleRule;
       remindBefore?: number | null;
     },
+    /** What the form showed when it opened. */
+    seen?: { activity: Activity; rule?: ScheduleRule },
   ) {
     const activity = this.activity(id);
     if (!activity) return;
@@ -471,12 +484,14 @@ export class Store {
     const changes: Change[] = [
       {
         table: 'activities',
-        row: touched({ ...activity, name: name.trim(), categoryId, measures, remindBefore }),
+        row: touched({ ...(seen?.activity ?? activity), name: name.trim(), categoryId, measures, remindBefore }),
+        from: seen?.activity,
       },
     ];
     const next = this.#newSchedule(id, rule);
     const current = this.scheduleOf(id);
-    if (!activity.archived && !(current && sameRule(current, next))) {
+    const untouched = seen?.rule && sameRule(seen.rule, next);
+    if (!activity.archived && !untouched && !(current && sameRule(current, next))) {
       changes.push(...this.#closeSchedules(id), { table: 'schedules', row: next });
     }
     await this.#commit(changes);
@@ -532,15 +547,18 @@ export class Store {
 
   // Goals
 
-  async saveGoal(input: GoalInput, activityIds: string[], existing?: Goal) {
+  /** `seen` holds the activities the form opened with. */
+  async saveGoal(input: GoalInput, chosen: string[], existing?: Goal, seen?: string[]) {
     const row: Goal = {
       ...(existing ? touched(existing) : created()),
       ...input,
       title: input.title.trim(),
     };
     const links = this.#goalLinks.get(row.id) ?? [];
+    const linked = links.map((l) => l.activityId);
+    const activityIds = applied(linked, seen ?? linked, chosen);
     await this.#commit([
-      { table: 'goals', row },
+      { table: 'goals', row, from: existing },
       ...links
         .filter((l) => !activityIds.includes(l.activityId))
         .map((l): Change => ({ table: 'goalActivities', row: removed(l) })),
@@ -622,20 +640,22 @@ export class Store {
     return row;
   }
 
-  async saveWish(existing: WishItem, input: Omit<WishItem, keyof Entity>, years: number[]) {
+  /** `seen` holds the years the form opened with. */
+  async saveWish(existing: WishItem, input: Omit<WishItem, keyof Entity>, chosen: number[], seen?: number[]) {
     const purchased = input.status === 'purchased';
     const row: WishItem = {
-      ...touched(existing),
-      ...input,
+      ...touched({ ...existing, ...input }),
       title: input.title.trim(),
       description: input.description.trim(),
       category: input.category.trim(),
       purchasedOn: purchased ? (input.purchasedOn ?? this.today) : null,
     };
+    const now = this.wish(existing.id)?.years ?? [];
+    const years = applied(now, seen ?? now, chosen);
     // Something bought in a year belongs on that year's list.
     const bought = row.purchasedOn ? [Number(row.purchasedOn.slice(0, 4))] : [];
     await this.#commit([
-      { table: 'wishes', row },
+      { table: 'wishes', row, from: existing },
       ...this.#yearChanges(row.id, [...new Set([...years, ...bought])]),
     ]);
     return row;
@@ -691,7 +711,7 @@ export class Store {
       title: input.title.trim(),
       note: input.note.trim(),
     };
-    await this.#commit([{ table: 'events', row }]);
+    await this.#commit([{ table: 'events', row, from: existing }]);
     return row;
   }
 
@@ -711,8 +731,12 @@ export class Store {
     }
   }
 
-  async saveFast(input: Pick<FastingRecord, 'date' | 'type' | 'label' | 'status' | 'note'>) {
-    const existing = this.#fastByDate.get(input.date);
+  /** `seen` is the fast the form opened with, or null when there was none. */
+  async saveFast(
+    input: Pick<FastingRecord, 'date' | 'type' | 'label' | 'status' | 'note'>,
+    seen?: FastingRecord | null,
+  ) {
+    const existing = seen === undefined ? this.#fastByDate.get(input.date) : seen;
     // There is one fast in a day, so the date identifies it.
     const row: FastingRecord = {
       ...(existing ? touched(existing) : created(input.date)),
@@ -720,7 +744,7 @@ export class Store {
       label: input.type === 'other' ? input.label.trim() : '',
       note: input.note.trim(),
     };
-    await this.#commit([{ table: 'fasts', row }]);
+    await this.#commit([{ table: 'fasts', row, from: seen }]);
     return row;
   }
 
@@ -734,7 +758,7 @@ export class Store {
 
   async saveMeal(input: Pick<Meal, 'date' | 'time' | 'text'>, existing?: Meal) {
     const row: Meal = { ...(existing ? touched(existing) : created()), ...input, text: input.text.trim() };
-    await this.#commit([{ table: 'meals', row }]);
+    await this.#commit([{ table: 'meals', row, from: existing }]);
     return row;
   }
 
@@ -746,17 +770,19 @@ export class Store {
 
   async saveRecord(input: RecordInput, existing?: ActivityRecord) {
     const { time, ...fields } = input;
+    // An untouched time stays exactly as recorded, wherever it is edited.
+    const sameTime = existing && existing.date === input.date && timeKey(new Date(existing.at)) === time;
     const row: ActivityRecord = {
       ...(existing ? touched(existing) : created()),
       ...fields,
       note: fields.note.trim(),
-      at: toMoment(input.date, time).toISOString(),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      at: sameTime ? existing.at : toMoment(input.date, time).toISOString(),
+      timezone: sameTime ? existing.timezone : Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
     // Doing the activity replaces an earlier "missed" or "skipped".
     const decision = this.#statusBySlot.get(slot(input.activityId, input.date));
     await this.#commit([
-      { table: 'records', row },
+      { table: 'records', row, from: existing },
       ...(decision ? [{ table: 'statuses', row: removed(decision) } as Change] : []),
     ]);
     return row;
@@ -800,16 +826,20 @@ export class Store {
     return row.id;
   }
 
-  async saveReflection(date: DateKey, text: string) {
-    const existing = this.#reflectionByDate.get(date);
+  /** The stored reflection, even a cleared one, to build an edit on. */
+  reflectionRow = (date: DateKey) => (this.row('reflections', date) as Reflection | undefined) ?? null;
+
+  /** Saves an edit that started from `from`. Returns what is stored now. */
+  async saveReflection(date: DateKey, text: string, from = this.reflectionRow(date)): Promise<Reflection | null> {
     const value = text.trim();
-    if (value === (existing?.text ?? '')) return;
-    if (!value && existing) {
-      await this.#commit([{ table: 'reflections', row: removed(existing) }]);
-    } else {
-      const row = existing ? touched(existing) : created(date);
-      await this.#commit([{ table: 'reflections', row: { ...row, date, text: value } }]);
-    }
+    const before = from && !from.deletedAt ? from : null;
+    if (value === (before?.text ?? '')) return from;
+    const row: Reflection =
+      !value && before
+        ? removed(before)
+        : { ...(from ? touched({ ...from, deletedAt: null }) : created(date)), date, text: value };
+    const stored = await this.#commit([{ table: 'reflections', row, from }]);
+    return stored?.[0].row as Reflection;
   }
 
   exportData() {

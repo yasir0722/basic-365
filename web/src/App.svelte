@@ -53,7 +53,16 @@
   ];
 </script>
 
-{#if failed}
+{#if store.outdated && !store.ready}
+  <main class="mx-auto max-w-md p-6 pt-24">
+    <h1 class="text-xl font-semibold">Basic 365 was updated</h1>
+    <p class="mt-2 text-muted">
+      This window still has the old version. Close every Basic 365 window and tab, then open it again. Nothing has been
+      deleted.
+    </p>
+    <button class="btn btn-primary mt-5" onclick={() => location.reload()}>Reload</button>
+  </main>
+{:else if failed}
   <main class="mx-auto max-w-md p-6 pt-24">
     <h1 class="text-xl font-semibold">Basic 365 can’t open its storage</h1>
     <p class="mt-2 text-muted">
@@ -94,6 +103,12 @@
     </nav>
 
     <main class="min-w-0 max-w-2xl px-4 pt-6 pb-36 sm:px-0 sm:pt-10 sm:pb-24">
+      {#if store.outdated}
+        <div role="alert" class="panel sticky top-2 z-10 mb-4 flex items-center justify-between gap-3 px-4 py-3">
+          <p>Basic 365 was updated in another window. Reload to keep saving here.</p>
+          <button class="btn shrink-0" onclick={() => location.reload()}>Reload</button>
+        </div>
+      {/if}
       {#if section === 'settings'}
         <SettingsScreen />
       {:else if section === 'account'}

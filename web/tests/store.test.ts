@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newMeasure } from '../src/lib/measures';
@@ -416,4 +417,72 @@ it('keeps synced data when meals arrive in an update, and fetches everything aga
   expect(await readMeta()).toMatchObject({ cursor: 0, account: { id: 'u' } });
   await store.saveMeal({ date: '2026-12-21', time: null, text: 'Biskut' });
   expect((await readMeta()).waiting).toBeGreaterThan(0);
+});
+
+it('keeps what another tab changed in an activity, goal or record while its form was open', async () => {
+  const id = await add();
+  const other = await add({ name: 'Zohor' });
+  const activity = store.activity(id)!;
+  const rule = store.scheduleOf(id)!;
+  await store.updateActivity(id, { ...activity, rule: { ...defaultRule(), kind: 'weekdays', days: [1] } });
+  await store.updateActivity(id, { ...activity, name: 'Fajr', rule }, { activity, rule });
+  expect(store.activity(id)!.name).toBe('Fajr');
+  expect(store.scheduleOf(id)).toMatchObject({ kind: 'weekdays', days: [1] });
+
+  const input = { title: 'Pray', kind: 'total' as const, measure: null, unit: '', target: 5, baseline: null, startsOn: store.today, endsOn: null };
+  const goalId = await store.saveGoal(input, [id]);
+  const { goal } = store.goal(goalId)!;
+  await store.saveGoal({ ...input, target: 9 }, [id, other], goal);
+  await store.saveGoal({ ...input, title: 'Pray more' }, [id], goal, [id]);
+  expect(store.goal(goalId)).toMatchObject({ goal: { title: 'Pray more', target: 9 }, activities: [{ id }, { id: other }] });
+
+  const made = await record(id);
+  await store.saveRecord({ activityId: id, date: made.date, time: '09:00', values: [], tagIds: [], note: 'One' }, made);
+  await store.saveRecord({ activityId: id, date: made.date, time: '10:00', values: [], tagIds: [], note: '' }, made);
+  expect(store.recordsOf(id)[0]).toMatchObject({ note: 'One', at: new Date(`${made.date}T10:00:00`).toISOString() });
+});
+
+it('keeps the exact moment of a record when only its note is edited', async () => {
+  const id = await add();
+  const made = await record(id);
+  await store.useVersion('records', { ...made, at: made.at.replace('00.000Z', '42.000Z'), timezone: 'Asia/Kuala_Lumpur' } as never);
+  const before = store.recordsOf(id)[0];
+  await store.saveRecord({ activityId: id, date: before.date, time: '09:00', values: [], tagIds: [], note: 'Calm' }, before);
+  expect(store.recordsOf(id)[0]).toMatchObject({ note: 'Calm', at: before.at, timezone: 'Asia/Kuala_Lumpur' });
+});
+
+it('says when a newer version has taken over the database', async () => {
+  const { Outdated, whenOutdated } = await import('../src/lib/db');
+  let told = 0;
+  whenOutdated(() => told++);
+  await new Promise<void>((resolve) => {
+    const request = indexedDB.open('basic365', 99);
+    request.onsuccess = () => (request.result.close(), resolve());
+  });
+  expect(told).toBe(1);
+  await expect(store.saveReflection('2026-12-21', 'Lost')).rejects.toBeInstanceOf(Outdated);
+  await expect(new Store().load()).rejects.toBeInstanceOf(Outdated);
+});
+
+it('reports a save that is too far along to stop by its real outcome', async () => {
+  const { patience } = await import('../src/lib/db');
+  patience.ms = 40;
+  const { transaction } = IDBDatabase.prototype;
+  IDBDatabase.prototype.transaction = function (...args) {
+    const tx = transaction.apply(this, args);
+    tx.abort = () => {
+      throw new DOMException('Already committing', 'InvalidStateError');
+    };
+    // The confirmation arrives after patience has run out.
+    Object.defineProperty(tx, 'oncomplete', {
+      set: (done: () => void) => tx.addEventListener('complete', () => setTimeout(done, 120)),
+    });
+    return tx;
+  };
+  try {
+    const meal = await store.saveMeal({ date: '2026-12-21', time: null, text: 'Biskut' });
+    expect(store.mealsOn('2026-12-21')).toEqual([meal]);
+  } finally {
+    IDBDatabase.prototype.transaction = transaction;
+  }
 });

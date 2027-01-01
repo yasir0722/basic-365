@@ -8,7 +8,7 @@
   import { goalAmount, goalHeadline, goalTiming, goalYears, weeksMet, yearSummary } from '../lib/goals';
   import { store, type GoalView } from '../lib/store.svelte';
   import type { DateKey, GoalStep } from '../lib/types';
-  import { attempt, keepStorage, quickRecord, ui, watchGoals } from '../lib/ui.svelte';
+  import { attempt, attemptOnce, keepStorage, quickRecord, ui, watchGoals } from '../lib/ui.svelte';
 
   let { view }: { view: GoalView } = $props();
 
@@ -36,7 +36,7 @@
   async function addStep(event: SubmitEvent) {
     event.preventDefault();
     if (!stepTitle.trim() || !stepDate || stepDate > store.today) return;
-    await attempt(async () => {
+    await attemptOnce('step', async () => {
       const news = watchGoals();
       await store.addStep(goal.id, stepTitle, stepDate);
       ui.say(`${stepTitle.trim()} added${news()}`);

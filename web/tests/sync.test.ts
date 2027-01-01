@@ -244,3 +244,78 @@ it('removes everything when asked to on sign-out, or keeps it', async () => {
   expect(b.store.wishes).toEqual([]);
   expect(b.store.categories).toHaveLength(4);
 });
+
+/** A form that was open while another device's edit arrived. */
+async function staleForm() {
+  const a = await device();
+  const { id } = await a.edit((s) => s.addWish('Shoes', 2026));
+  await a.signIn();
+  await a.sync();
+  const b = await device();
+  await b.signIn();
+  await b.sync();
+  return { a, b, id, opened: b.store.wish(id)! };
+}
+
+it('keeps what another device added while a form was open', async () => {
+  const { a, b, id, opened } = await staleForm();
+  await a.edit((s) => s.saveWish(s.wish(id)!.item, { ...s.wish(id)!.item, estimatedCost: 90, description: 'Blue' }, [2026, 2027]));
+  await a.sync();
+  await b.sync();
+  await b.edit((s) => s.saveWish(opened.item, { ...opened.item, title: 'Boots' }, [...opened.years, 2028], opened.years));
+  await b.sync();
+  await a.sync();
+  for (const { store, db } of [a, b]) {
+    expect(store.wish(id)).toMatchObject({ item: { title: 'Boots', estimatedCost: 90, description: 'Blue' }, years: [2026, 2027, 2028] });
+    expect((await db.readMeta()).conflicts).toEqual([]);
+  }
+});
+
+it('offers both versions when a form changed the same thing as another device', async () => {
+  const { a, b, id, opened } = await staleForm();
+  await a.edit(rename(id, 'Trainers'));
+  await a.sync();
+  await b.sync();
+  await b.edit((s) => s.saveWish(opened.item, { ...opened.item, title: 'Boots' }, opened.years, opened.years));
+  expect(b.store.wish(id)!.item.title).toBe('Boots');
+  expect((await b.db.readMeta()).conflicts).toMatchObject([{ other: { title: 'Trainers' } }]);
+});
+
+it('changes nothing when a form is saved untouched', async () => {
+  const { a, b, id, opened } = await staleForm();
+  await a.edit(rename(id, 'Trainers'));
+  await a.sync();
+  await b.sync();
+  await b.edit((s) => s.saveWish(opened.item, { ...opened.item }, opened.years, opened.years));
+  expect(b.store.wish(id)!.item.title).toBe('Trainers');
+  expect(await b.db.readMeta()).toMatchObject({ waiting: 0, conflicts: [] });
+});
+
+it('never loses a reflection written on another device', async () => {
+  const a = await device();
+  const b = await device();
+  await a.signIn();
+  await a.sync();
+  await b.signIn();
+  await b.sync();
+  const day = '2026-12-22';
+  const empty = b.store.reflectionRow(day);
+  await a.edit((s) => s.saveReflection(day, 'From laptop'));
+  await a.sync();
+  await b.sync();
+  const first = await b.edit((s) => s.saveReflection(day, 'From', empty));
+  await b.edit((s) => s.saveReflection(day, 'From phone', first));
+  await b.sync();
+  expect(b.store.reflection(day)).toBe('From phone');
+  expect((await b.db.readMeta()).conflicts).toMatchObject([{ other: { text: 'From laptop' } }]);
+});
+
+it('does not call it a clash when a cleared reflection is written again', async () => {
+  const a = await device();
+  await a.signIn();
+  await a.edit((s) => s.saveReflection('2026-12-22', 'One'));
+  await a.edit((s) => s.saveReflection('2026-12-22', ''));
+  await a.edit((s) => s.saveReflection('2026-12-22', 'One'));
+  expect(a.store.reflection('2026-12-22')).toBe('One');
+  expect((await a.db.readMeta()).conflicts).toEqual([]);
+});

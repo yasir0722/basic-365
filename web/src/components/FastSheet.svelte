@@ -23,7 +23,7 @@
       error = 'Give this fast a name.';
       return;
     }
-    if (await attempt(() => store.saveFast({ date, type, label, status, note }))) {
+    if (await attempt(() => store.saveFast({ date, type, label, status, note }, existing ?? null))) {
       keepStorage();
       close();
       ui.say(existing ? 'Changes saved' : 'Fast recorded');

@@ -78,7 +78,7 @@
         rule: { ...$state.snapshot(rule), time: rule.time || null },
         remindBefore,
       };
-      if (original) await store.updateActivity(original.id, input);
+      if (original) await store.updateActivity(original.id, input, { activity: original, rule: current });
       else await store.addActivities([input]);
       keepStorage();
       ui.say(original ? 'Changes saved' : `${name.trim()} added`);

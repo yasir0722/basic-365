@@ -70,6 +70,7 @@
           image,
         },
         $state.snapshot(onYears),
+        original.years,
       ),
     );
     if (!saved) return;
