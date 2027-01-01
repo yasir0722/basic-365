@@ -17,6 +17,7 @@
   let { date }: { date: DateKey } = $props();
 
   const isToday = $derived(date === store.today);
+  const relative = $derived(relativeDay(date, store.today));
   const future = $derived(date > store.today);
   const due = $derived(store.occurrencesOn(date));
   const done = $derived(due.filter((o) => o.status === 'completed').length);
@@ -38,30 +39,31 @@
   });
 </script>
 
-<header class="mb-6">
-  <div class="flex items-end justify-between gap-4">
+<header class="mb-3">
+  <div class="flex items-baseline justify-between gap-4">
     <h1 class="text-2xl font-semibold tracking-tight">
-      {isToday ? formatDate(date, { weekday: 'long' }) : relativeDay(date, store.today)}
-      <span class="block text-base font-normal tracking-normal text-muted">
-        {formatDate(date, { day: 'numeric', month: 'long', year: 'numeric' })}
-        <span class="block text-sm tabular-nums">#{dayNumber(date)} of {daysInYear(date.slice(0, 4))}</span>
-        {#if hijri}<span class="block text-sm">{formatHijri(hijri)}</span>{/if}
-      </span>
+      {['Yesterday', 'Tomorrow'].includes(relative) ? relative : formatDate(date, { weekday: 'long' })}
     </h1>
     {#if due.length}
-      <p class="text-right text-sm text-muted">
-        <span class="text-2xl font-semibold text-ink tabular-nums">{done}</span> of {due.length} done
+      <p class="shrink-0 text-sm text-muted">
+        <span class="text-xl font-semibold text-ink tabular-nums">{done}</span> of {due.length} done
       </p>
     {:else if !isToday}
       <a class="btn-text" href="#/">Today</a>
     {/if}
   </div>
+  <!-- Each part stays whole if the line has to wrap. -->
+  <p class="flex flex-wrap gap-x-1.5 text-sm text-muted tabular-nums">
+    <span>{formatDate(date, { day: 'numeric', month: 'short', year: 'numeric' })} ·</span>
+    <span>#{dayNumber(date)} of {daysInYear(date.slice(0, 4))}{hijri ? ' ·' : ''}</span>
+    {#if hijri}<span>{formatHijri(hijri)}</span>{/if}
+  </p>
   {#if due.length}
     <!-- One segment per activity, so a full day reads as a full bar. -->
-    <div class="mt-3 flex gap-1" aria-hidden="true">
+    <div class="mt-2.5 flex gap-1" aria-hidden="true">
       {#each due as item (item.activity.id)}
         <span
-          class="h-2 flex-1 rounded-full transition-colors {item.status === 'completed' ? 'bg-accent' : 'bg-line'}"
+          class="h-1.5 flex-1 rounded-full transition-colors {item.status === 'completed' ? 'bg-accent' : 'bg-line'}"
         ></span>
       {/each}
     </div>
@@ -82,7 +84,7 @@
 {/if}
 
 {#if due.length}
-  <section class="mt-6">
+  <section class="mt-4">
     <h2 class="sr-only">Scheduled</h2>
     <ul class="panel divide-y divide-line">
       {#each due as item (item.activity.id)}

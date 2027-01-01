@@ -35,7 +35,7 @@
           >
           <span
             class={[
-              'mt-1 grid h-10 place-items-center rounded-lg border text-[15px] font-medium tabular-nums',
+              'mt-0.5 grid h-9 place-items-center rounded-lg border text-[15px] font-medium tabular-nums',
               'group-hover:border-field group-aria-[current]:border-2 group-aria-[current]:border-ink',
               day.completion ? 'border-line' : 'border-dashed border-field',
               share > 0.6 ? 'text-on-accent' : 'text-ink',
