@@ -15,7 +15,7 @@ import {
 } from './schedule';
 import { isOpen, type WishView } from './wishlist';
 import { isJumaat, isKahfi } from './names';
-import { JUMAAT_TAGS, KAHFI_TAGS, PRAYER_TAGS, SEED_CATEGORIES, SEED_TAGS, type Template } from './templates';
+import { JUMAAT_TAGS, KAHFI_TAGS, PRAYER_TAGS, ZOHOR_TAG, SEED_CATEGORIES, SEED_TAGS, type Template } from './templates';
 import type {
   Activity,
   ActivityRecord,
@@ -328,16 +328,17 @@ export class Store {
 
   /** The tags to offer, and any in `chosen` so they can be taken off again. */
   tagsFor(activity: Activity, date: DateKey, chosen: string[] = []): ReflectionTag[] {
-    const jumaat = isJumaat(activity, date);
+    const jumaat = isJumaat(activity, date, chosen);
     const kahfi = isKahfi(activity);
     const hidden = [
+      ZOHOR_TAG,
       ...(jumaat ? [] : JUMAAT_TAGS),
       ...(kahfi ? [] : KAHFI_TAGS),
       // The ones about a daily prayer.
       ...(jumaat || kahfi ? PRAYER_TAGS : []),
     ];
     const offered = this.tags.filter(
-      (t) => chosen.includes(t.id) || ((!t.categoryId || t.categoryId === activity.categoryId) && !hidden.includes(t.id)),
+      (t) => (chosen.includes(t.id) && t.id !== ZOHOR_TAG) || ((!t.categoryId || t.categoryId === activity.categoryId) && !hidden.includes(t.id)),
     );
     // The ones made for the day come first.
     return offered.sort((a, b) => Number(JUMAAT_TAGS.includes(b.id)) - Number(JUMAAT_TAGS.includes(a.id)));
@@ -454,13 +455,14 @@ export class Store {
       measures: Measure[];
       rule: ScheduleRule;
       remindBefore?: number | null;
+      jumaat?: boolean;
     }[],
   ) {
     this.now = new Date();
     const base = Date.now();
     const changes: Change[] = [];
     const ids: string[] = [];
-    items.forEach(({ name, categoryId, measures, rule, remindBefore = null }, i) => {
+    items.forEach(({ name, categoryId, measures, rule, remindBefore = null, jumaat }, i) => {
       // Spread creation times so a batch keeps its order.
       const row: Activity = {
         ...created(),
@@ -470,6 +472,7 @@ export class Store {
         measures,
         archived: false,
         remindBefore,
+        ...(jumaat === undefined ? {} : { jumaat }),
       };
       ids.push(row.id);
       changes.push({ table: 'activities', row });
@@ -491,6 +494,7 @@ export class Store {
       measures: Measure[];
       rule: ScheduleRule;
       remindBefore?: number | null;
+      jumaat?: boolean | null;
     },
     /** What the form showed when it opened. */
     seen?: { activity: Activity; rule?: ScheduleRule },
@@ -498,11 +502,11 @@ export class Store {
     const activity = this.activity(id);
     if (!activity) return;
     this.now = new Date();
-    const { name, categoryId, measures, rule, remindBefore = activity.remindBefore } = input;
+    const { name, categoryId, measures, rule, remindBefore = activity.remindBefore, jumaat = activity.jumaat } = input;
     const changes: Change[] = [
       {
         table: 'activities',
-        row: touched({ ...(seen?.activity ?? activity), name: name.trim(), categoryId, measures, remindBefore }),
+        row: touched({ ...(seen?.activity ?? activity), name: name.trim(), categoryId, measures, remindBefore, ...(jumaat == null ? {} : { jumaat }) }),
         from: seen?.activity,
       },
     ];

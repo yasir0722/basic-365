@@ -544,3 +544,26 @@ it('brings back "skipped" when a tick is undone', async () => {
   await store.undoRecord(made, decision);
   expect(store.occurrencesOn(day)[0].status).toBe('skipped');
 });
+
+it('keeps Zohor on Fridays for those who pray it, always or once', async () => {
+  const { nameOn } = await import('../src/lib/names');
+  const { ZOHOR_TAG } = await import('../src/lib/templates');
+  const friday = '2027-01-01';
+  const religion = store.categories.find((c) => c.name === 'Religion')!.id;
+  const id = await add({ name: 'Zohor', categoryId: religion });
+  const labels = (chosen: string[] = []) => store.tagsFor(store.activity(id)!, friday, chosen).map((t) => t.label).join();
+  expect(nameOn(store.activity(id)!, friday)).toBe('Jumaat');
+  expect(labels()).not.toContain('Prayed Zohor');
+  // Once, as a traveller.
+  expect(nameOn(store.activity(id)!, friday, [ZOHOR_TAG])).toBe('Zohor');
+  expect(labels([ZOHOR_TAG])).toContain('Solat berjemaah');
+  expect(labels([ZOHOR_TAG])).not.toMatch(/Sampai|Prayed/);
+  // Always.
+  const activity = store.activity(id)!;
+  const input = { name: 'Zohor', categoryId: religion, measures: [], rule: defaultRule() };
+  await store.updateActivity(id, { ...input, jumaat: false }, { activity });
+  expect(nameOn(store.activity(id)!, friday)).toBe('Zohor');
+  expect(labels()).toContain('Solat berjemaah');
+  await store.updateActivity(id, input);
+  expect(store.activity(id)!.jumaat).toBe(false);
+});

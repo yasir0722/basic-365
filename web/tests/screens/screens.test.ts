@@ -184,3 +184,36 @@ it('adds a ready-made activity from the New activity page', async () => {
   expect(store.activities.map((a) => a.name)).toEqual(['Recite Kahfi']);
   expect(store.scheduleOf(store.activities[0].id)).toMatchObject({ kind: 'weekdays', days: [5] });
 });
+
+it('records Zohor on a Friday for a traveller', async () => {
+  const { defaultRule } = await import('../../src/lib/schedule');
+  const [id] = await store.addActivities([{ name: 'Zohor', categoryId: store.categories[0].id, measures: [], rule: defaultRule() }]);
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-01T14:00:00') });
+  store.now = new Date();
+  const props = { activity: store.activity(id), date: '2027-01-01' };
+  await show('../../src/components/RecordSheet.svelte', props);
+  expect(find('dialog h2').textContent).toBe('Jumaat');
+  find<HTMLInputElement>('input[value=Zohor]').click();
+  await settle();
+  expect(find('dialog h2').textContent).toBe('Zohor');
+  button('Save record').click();
+  await settle(60);
+  const records = store.recordsOf(id);
+  document.body.innerHTML = '';
+  await show('../../src/components/ActivityRow.svelte', { ...props, records, status: 'completed' });
+  expect(document.body.textContent).not.toContain('Jumaat');
+  vi.useRealTimers();
+});
+
+it('asks about Fridays when Zohor is picked at the start', async () => {
+  await show('../../src/screens/Welcome.svelte');
+  expect(document.body.textContent).not.toContain('On Fridays');
+  find<HTMLInputElement>('input[value=Zohor]').click();
+  await settle();
+  const choice = [...document.querySelectorAll('fieldset fieldset label')].find((l) => l.textContent!.trim() === 'Zohor')!;
+  choice.querySelector('input')!.click();
+  await settle();
+  button('Add 1 and start').click();
+  await settle(60);
+  expect(store.activities).toMatchObject([{ name: 'Zohor', jumaat: false }]);
+});

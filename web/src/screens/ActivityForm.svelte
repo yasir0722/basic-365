@@ -2,6 +2,8 @@
   import Plus from '@lucide/svelte/icons/plus';
   import { untrack } from 'svelte';
   import { WEEKDAYS } from '../lib/dates';
+  import FridayChoice from '../components/FridayChoice.svelte';
+  import { isZohor } from '../lib/names';
   import { KINDS, newMeasure } from '../lib/measures';
   import { REMINDER_OPTIONS } from '../lib/reminders';
   import { defaultRule, ruleError } from '../lib/schedule';
@@ -31,6 +33,7 @@
         }
       : defaultRule(),
   );
+  let jumaat = $state(original?.jumaat !== false);
   let remindBefore = $state<number | null>(original?.remindBefore ?? null);
   let error = $state('');
   let saving = $state(false);
@@ -90,6 +93,7 @@
         measures: $state.snapshot(measures).map((m) => ({ ...m, unit: m.unit.trim() })),
         rule: { ...$state.snapshot(rule), time: rule.time || null },
         remindBefore,
+        ...(isZohor(name) ? { jumaat } : {}),
       };
       if (original) await store.updateActivity(original.id, input, { activity: original, rule: current });
       else await store.addActivities([input]);
@@ -121,6 +125,8 @@
     <span class="label">Name</span>
     <input class="input" maxlength="80" autocomplete="off" bind:value={name} />
   </label>
+
+  {#if isZohor(name)}<FridayChoice bind:jumaat />{/if}
 
   <div>
     <label class="label" for="category">Category</label>

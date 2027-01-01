@@ -37,6 +37,8 @@ export interface Activity extends Entity {
   archived: boolean;
   /** Minutes before the scheduled time. Missing or null means no reminder. */
   remindBefore?: number | null;
+  /** For Zohor: false when it stays Zohor on Fridays too. */
+  jumaat?: boolean | null;
 }
 
 export type ScheduleKind = 'none' | 'daily' | 'weekdays' | 'weekly-target';

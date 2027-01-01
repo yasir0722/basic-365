@@ -38,9 +38,12 @@ export const SEED_TAGS: ReflectionTag[] = [
   { ...seed(111), label: 'Last 10', kind: 'well', categoryId: RELIGION },
   { ...seed(112), label: 'Full', kind: 'well', categoryId: RELIGION },
   { ...seed(113), label: 'Partially', kind: 'well', categoryId: RELIGION },
+  { ...seed(114), label: 'Prayed Zohor', kind: 'well', categoryId: RELIGION },
 ];
 /** How much of Al-Kahfi was recited: one of these, and only for that activity. */
 export const KAHFI_TAGS = [110, 111, 112, 113].map((n) => seed(n).id);
+/** Marks a Friday on which Zohor was prayed instead of Jumaat, as when travelling. */
+export const ZOHOR_TAG = seed(114).id;
 /** Offered for Jumaat only. */
 export const JUMAAT_TAGS = [seed(108).id, seed(109).id];
 /** Not for Jumaat: always in congregation at the mosque, and late means arriving late. */
@@ -51,6 +54,7 @@ export interface Template {
   categoryId: string;
   measures: () => Measure[];
   rule: ScheduleRule;
+  jumaat?: boolean;
 }
 
 const daily = defaultRule();

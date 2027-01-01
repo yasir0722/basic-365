@@ -4,10 +4,10 @@
   import { onMount, untrack } from 'svelte';
   import { relativeDay, timeKey } from '../lib/dates';
   import { KINDS, parseValues } from '../lib/measures';
-  import { isKahfi, nameOn } from '../lib/names';
+  import { isJumaat, isKahfi, nameOn } from '../lib/names';
   import { store } from '../lib/store.svelte';
   import type { Activity, ActivityRecord, DateKey, Measure, ReflectionTag } from '../lib/types';
-  import { KAHFI_TAGS } from '../lib/templates';
+  import { KAHFI_TAGS, ZOHOR_TAG } from '../lib/templates';
   import { attempt, keepStorage, removeWithUndo, suggestedTime, ui, watchGoals } from '../lib/ui.svelte';
   import SheetNotice from './SheetNotice.svelte';
 
@@ -48,7 +48,11 @@
   // Kept apart from the other tags, as only one can be chosen.
   const kahfi = isKahfi(start.activity);
   let amount = $state(kahfi ? start.record?.tagIds.find((id) => KAHFI_TAGS.includes(id)) : undefined);
-  let tagIds = $state<string[]>((start.record?.tagIds ?? []).filter((id) => !kahfi || !KAHFI_TAGS.includes(id)));
+  let tagIds = $state<string[]>((start.record?.tagIds ?? []).filter((id) => id !== ZOHOR_TAG && (!kahfi || !KAHFI_TAGS.includes(id))));
+  let prayed = $state(start.record?.tagIds.includes(ZOHOR_TAG) ? 'Zohor' : 'Jumaat');
+  const friday = $derived(isJumaat(activity, onDate || date));
+  const instead = $derived(friday && prayed === 'Zohor' ? [ZOHOR_TAG] : []);
+  const name = $derived(nameOn(activity, onDate || date, instead));
   let note = $state(start.record?.note ?? '');
   let newTag = $state('');
   let newTagKind = $state<ReflectionTag['kind'] | null>(null);
@@ -57,7 +61,7 @@
     { kind: 'well', title: 'Went well' },
     { kind: 'improve', title: 'Needs improvement' },
   ] as const;
-  const tags = $derived(store.tagsFor(activity, onDate || date, tagIds));
+  const tags = $derived(store.tagsFor(activity, onDate || date, [...instead, ...tagIds]));
   const amounts = $derived(kahfi ? tags.filter((t) => KAHFI_TAGS.includes(t.id)) : []);
   const occurrence = $derived(store.occurrencesOn(date).find((o) => o.activity.id === activity.id));
   const undecided = $derived(!record && occurrence && occurrence.records.length === 0);
@@ -98,7 +102,7 @@
           date: onDate,
           time: atTime,
           values: parsed.values,
-          tagIds: [...(amount ? [amount] : []), ...$state.snapshot(tagIds)],
+          tagIds: [...instead, ...(amount ? [amount] : []), ...$state.snapshot(tagIds)],
           note,
         },
         record,
@@ -108,7 +112,7 @@
     if (!saved) return;
     keepStorage();
     dialog.close();
-    ui.say((record ? 'Changes saved' : `${nameOn(activity, onDate)} recorded`) + news());
+    ui.say((record ? 'Changes saved' : `${name} recorded`) + news());
   }
 
   async function decide(status: 'missed' | 'skipped' | null) {
@@ -141,7 +145,7 @@
   <form onsubmit={save} oninput={() => ((touched = true), (error = ''))} novalidate>
     <header class="flex items-start justify-between gap-3">
       <div>
-        <h2 id="sheet-title" class="text-xl font-semibold break-words">{nameOn(activity, date)}</h2>
+        <h2 id="sheet-title" class="text-xl font-semibold break-words">{name}</h2>
         <p class="text-sm text-muted">
           {record ? 'Edit record' : 'New record'} · {relativeDay(date, store.today)}
         </p>
@@ -179,6 +183,19 @@
 
     {#if journal}{@render noteField()}{/if}
 
+    {#if friday}
+      <fieldset class="mt-4">
+        <legend class="label">What did you pray?</legend>
+        <div class="flex flex-wrap gap-2">
+          {#each ['Jumaat', 'Zohor'] as option (option)}
+            <label class="chip">
+              <input class="sr-only" type="radio" name="prayed" value={option} bind:group={prayed} />{option}
+            </label>
+          {/each}
+        </div>
+        <p class="mt-1.5 text-sm text-muted">Choose Zohor if you were travelling (musafir) or couldn’t go.</p>
+      </fieldset>
+    {/if}
     {#if kahfi}
       <fieldset class="mt-4">
         <legend class="label">How much?</legend>
@@ -252,7 +269,7 @@
         class="btn-text mt-2 text-danger"
         onclick={() => {
           dialog.close();
-          removeWithUndo(record, nameOn(activity, date));
+          removeWithUndo(record, name);
         }}>Delete record</button
       >
     {:else if undecided}

@@ -10,7 +10,7 @@ const NAMES: Record<TableName, string> = {
   meals: 'Meal',
 };
 const FIELDS: Record<string, string> = {
-  categoryId: 'Category', remindBefore: 'Reminder (minutes before)', startsOn: 'Starts', endsOn: 'Ends', tagIds: 'Tags',
+  categoryId: 'Category', remindBefore: 'Reminder (minutes before)', jumaat: 'Jumaat on Fridays', startsOn: 'Starts', endsOn: 'Ends', tagIds: 'Tags',
   windowMinutes: 'Late after (minutes)', estimatedCost: 'Estimated cost', actualCost: 'Paid', purchasedOn: 'Bought on',
   at: 'Time', kind: 'Type', baseline: 'Starting point', image: 'Photo', measures: 'What to record', values: 'Measurements',
 };

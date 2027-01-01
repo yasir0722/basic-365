@@ -47,7 +47,7 @@
       {#each due as item (item.activity.id)}
         <li>
           <span class="flex justify-between gap-3">
-            <span class="min-w-0 break-words">{nameOn(item.activity, date)}</span>
+            <span class="min-w-0 break-words">{nameOn(item.activity, date, item.records.flatMap((r) => r.tagIds))}</span>
             <span class="shrink-0 text-sm text-muted">{LABELS[item.status]}</span>
           </span>
           {#if expanded && item.records.length}
@@ -60,7 +60,7 @@
       {#each others as item (item.activity.id)}
         <li>
           <span class="flex justify-between gap-3">
-            <span class="min-w-0 break-words">{nameOn(item.activity, date)}</span>
+            <span class="min-w-0 break-words">{nameOn(item.activity, date, item.records.flatMap((r) => r.tagIds))}</span>
             <span class="shrink-0 text-sm text-muted"
               >{item.records.length} {item.records.length === 1 ? 'record' : 'records'}</span
             >

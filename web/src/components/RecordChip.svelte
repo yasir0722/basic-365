@@ -18,6 +18,6 @@
 
 <button
   class="block min-h-8 max-w-full truncate rounded-md border border-line bg-bg px-2.5 text-sm hover:border-field"
-  aria-label={`Edit ${nameOn(activity, record.date)} record: ${text}`}
+  aria-label={`Edit ${nameOn(activity, record.date, record.tagIds)} record: ${text}`}
   onclick={() => ui.open(activity, record.date, record)}>{text}</button
 >

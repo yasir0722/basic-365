@@ -19,6 +19,7 @@
   }
   let { activity, date, records, status, detail }: Props = $props();
 
+  const name = $derived(nameOn(activity, date, records.flatMap((r) => r.tagIds)));
   const future = $derived(date > store.today);
   const done = $derived(status === 'completed');
   const settled = $derived(status === 'missed' || status === 'skipped');
@@ -35,7 +36,7 @@
 
   function toggle() {
     if (!done) return quickRecord(activity, date);
-    if (records.length === 1 && shown.length === 0) return removeWithUndo(records[0], nameOn(activity, date));
+    if (records.length === 1 && shown.length === 0) return removeWithUndo(records[0], name);
     ui.open(activity, date, records.at(-1));
   }
 </script>
@@ -45,7 +46,7 @@
     class="group grid size-11 shrink-0 place-items-center rounded-full"
     disabled={future}
     aria-pressed={status ? done : undefined}
-    aria-label={status ? `${nameOn(activity, date)} completed` : `Record ${nameOn(activity, date)}`}
+    aria-label={status ? `${name} completed` : `Record ${name}`}
     onclick={toggle}
   >
     <span
@@ -67,7 +68,7 @@
       onclick={() => ui.open(activity, date, done && !activity.measures.length ? records.at(-1) : undefined)}
     >
       <span class="min-w-0 flex-1">
-        <span class={['block font-medium break-words', settled && 'text-muted']}>{nameOn(activity, date)}</span>
+        <span class={['block font-medium break-words', settled && 'text-muted']}>{name}</span>
         {#if activity.measures.length && records.length === 0}
           <span class="block text-sm text-muted">{describeMeasures(activity.measures)}</span>
         {/if}

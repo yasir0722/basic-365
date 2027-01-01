@@ -1,4 +1,6 @@
 <script lang="ts">
+  import FridayChoice from '../components/FridayChoice.svelte';
+  import { isZohor } from '../lib/names';
   import { describeMeasures } from '../lib/measures';
   import { describeRule } from '../lib/schedule';
   import { store } from '../lib/store.svelte';
@@ -6,6 +8,7 @@
   import { attempt, keepStorage } from '../lib/ui.svelte';
 
   let chosen = $state<string[]>([]);
+  let jumaat = $state(true);
   let saving = $state(false);
 
   const groups = store.categories
@@ -14,7 +17,11 @@
 
   async function start() {
     saving = true;
-    await attempt(() => store.addTemplates(TEMPLATES.filter((t) => chosen.includes(t.name))));
+    await attempt(() =>
+      store.addTemplates(
+        TEMPLATES.filter((t) => chosen.includes(t.name)).map((t) => (isZohor(t.name) ? { ...t, jumaat } : t)),
+      ),
+    );
     saving = false;
     keepStorage();
   }
@@ -45,6 +52,9 @@
             >
           </span>
         </label>
+        {#if isZohor(template.name) && chosen.includes(template.name)}
+          <div class="px-4 py-3"><FridayChoice bind:jumaat /></div>
+        {/if}
       {/each}
     </div>
   </fieldset>

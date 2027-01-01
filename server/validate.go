@@ -81,7 +81,7 @@ var (
 	amount   = number(-1e12, 1e12)
 	kind     = oneOf("duration", "distance", "reps", "weight", "quantity", "number", "journal")
 	unit     = text(100)
-	optional = map[string]bool{"activities.remindBefore": true}
+	optional = map[string]bool{"activities.remindBefore": true, "activities.jumaat": true}
 )
 
 var entity = map[string]check{"id": id, "createdAt": moment, "updatedAt": moment, "deletedAt": nullable(moment)}
@@ -89,7 +89,7 @@ var entity = map[string]check{"id": id, "createdAt": moment, "updatedAt": moment
 var tables = map[string]map[string]check{
 	"categories": {"name": name},
 	"activities": {
-		"name": name, "categoryId": id, "archived": boolean, "remindBefore": nullable(whole(0, 1440)),
+		"name": name, "categoryId": id, "archived": boolean, "remindBefore": nullable(whole(0, 1440)), "jumaat": nullable(boolean),
 		"measures": list(50, object(map[string]check{"id": id, "kind": kind, "unit": unit})),
 	},
 	"schedules": {

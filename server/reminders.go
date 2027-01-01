@@ -167,6 +167,7 @@ type activityRow struct {
 	Name         string `json:"name"`
 	Archived     bool   `json:"archived"`
 	RemindBefore *int   `json:"remindBefore"`
+	Jumaat       *bool  `json:"jumaat"` // false when Zohor stays Zohor on Fridays
 }
 type scheduleRow struct {
 	ID         string  `json:"id"`
@@ -219,13 +220,13 @@ func (p plan) open(a activityRow, day string) *scheduleRow {
 
 // nameOn is what an activity is called on a date: on Fridays, Zohor is Jumaat.
 // The app's nameOn does the same.
-func nameOn(name, day string) string {
+func nameOn(a activityRow, day string) string {
 	t, err := time.Parse(time.DateOnly, day)
-	prayer := strings.ToLower(strings.TrimSpace(name))
-	if err == nil && t.Weekday() == time.Friday && (prayer == "zohor" || prayer == "zuhur") {
+	prayer := strings.ToLower(strings.TrimSpace(a.Name))
+	if err == nil && t.Weekday() == time.Friday && (a.Jumaat == nil || *a.Jumaat) && (prayer == "zohor" || prayer == "zuhur") {
 		return "Jumaat"
 	}
-	return name
+	return a.Name
 }
 
 // due lists what a device should be told at this moment.
@@ -261,7 +262,7 @@ func (p plan) due(sub subscription, now time.Time) []notification {
 				path = "/day/" + day
 			}
 			list = append(list, notification{
-				Title: nameOn(a.Name, day), Body: "Scheduled for " + *sc.Time, Path: path,
+				Title: nameOn(a, day), Body: "Scheduled for " + *sc.Time, Path: path,
 				Tag: fmt.Sprintf("%s:%s:%s:%d", a.ID, day, *sc.Time, *a.RemindBefore),
 			})
 		}

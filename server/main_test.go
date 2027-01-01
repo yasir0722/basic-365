@@ -440,9 +440,13 @@ func TestPullNamesTheCopy(t *testing.T) {
 }
 
 func TestNameOn(t *testing.T) {
+	yes, no := true, false
+	called := func(name string, jumaat *bool, day string) string {
+		return nameOn(activityRow{Name: name, Jumaat: jumaat}, day)
+	}
 	// 1 January 2027 is a Friday.
-	expect(t, []string{nameOn("Zohor", "2027-01-01"), nameOn(" zuhur", "2027-01-01"), nameOn("Asar", "2027-01-01"), nameOn("Zohor", "2027-01-02")},
-		"[Jumaat Jumaat Asar Zohor]")
+	expect(t, []string{called("Zohor", nil, "2027-01-01"), called(" zuhur", &yes, "2027-01-01"), called("Zohor", &no, "2027-01-01"), called("Asar", nil, "2027-01-01"), called("Zohor", nil, "2027-01-02")},
+		"[Jumaat Jumaat Zohor Asar Zohor]")
 	before, at := 10, "13:15"
 	p := plan{
 		activities: []activityRow{{ID: "z", Name: "Zohor", RemindBefore: &before}},

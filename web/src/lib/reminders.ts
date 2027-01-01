@@ -23,7 +23,7 @@ export interface ReminderState {
 }
 
 interface Due {
-  activity: Pick<Activity, 'id' | 'name' | 'remindBefore'>;
+  activity: Pick<Activity, 'id' | 'name' | 'remindBefore' | 'jumaat'>;
   schedule: Pick<ScheduleRule, 'time'>;
   date: DateKey;
   status: OccurrenceStatus;
