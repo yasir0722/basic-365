@@ -219,6 +219,46 @@ describe('heatmap, calendar and fasting', () => {
   });
 });
 
+describe('meals', () => {
+  const eat = (text: string, time: string | null = '12:00', date = store.today) => store.saveMeal({ date, time, text });
+
+  it('lists a day by time, with unknown times last', async () => {
+    await eat('Tea', null);
+    await eat(' Nasi lemak ', '08:10');
+    const snack = await eat('Biskut', '10:30');
+    await reopen();
+    expect(store.mealsOn('2026-12-21').map((m) => m.text)).toEqual(['Nasi lemak', 'Biskut', 'Tea']);
+    expect(store.mealsOn('2026-12-20')).toEqual([]);
+
+    await store.saveMeal({ date: snack.date, time: '07:00', text: 'Biskut kering' }, snack);
+    expect(store.mealsOn('2026-12-21').map((m) => m.text)).toEqual(['Biskut kering', 'Nasi lemak', 'Tea']);
+    await store.deleteMeal(snack);
+    expect(store.mealsOn('2026-12-21')).toHaveLength(2);
+    await store.restoreMeal(snack);
+    expect(store.mealsOn('2026-12-21')).toHaveLength(3);
+    expect(store.exportData().data.meals).toHaveLength(3);
+  });
+
+  it('suggests what is eaten often, not once or long ago', async () => {
+    for (const date of ['2026-12-19', '2026-12-20', '2026-12-21']) await eat('biskut', null, date);
+    go('2026-12-21T11:00:00');
+    await eat('Biskut');
+    await eat('Roti canai', null, '2026-12-20');
+    await eat('Roti canai');
+    await eat('Steak');
+    await eat('Laksa', null, '2026-10-01');
+    await eat('Laksa', null, '2026-10-02');
+    expect(store.frequentMeals).toEqual(['Biskut', 'Roti canai']);
+  });
+
+  it('does not count towards the day', async () => {
+    await add();
+    const before = store.completionOn(store.today);
+    await eat('Biskut');
+    expect(store.completionOn(store.today)).toEqual(before);
+  });
+});
+
 describe('wishlist', () => {
   const plain = ({ item }: { item: import('../src/lib/types').WishItem }) => {
     const { id, createdAt, updatedAt, deletedAt, ...rest } = item;
@@ -348,4 +388,32 @@ describe('when another window holds the data', () => {
     await db.receive([], 9);
     expect((await db.readMeta()).cursor).toBe(9);
   });
+});
+
+it('keeps synced data when meals arrive in an update, and fetches everything again', async () => {
+  globalThis.indexedDB = new IDBFactory();
+  const at = '2026-12-20T01:00:00.000Z';
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('basic365', 5);
+    request.onupgradeneeded = () => {
+      const tables = ['categories', 'activities', 'schedules', 'records', 'statuses', 'tags', 'reflections', 'goals'];
+      tables.push('goalActivities', 'goalSteps', 'events', 'hijriStarts', 'fasts', 'wishes', 'wishYears');
+      for (const t of tables) request.result.createObjectStore(t, { keyPath: 'id' });
+      for (const t of ['outbox', 'revs', 'conflicts', 'meta']) request.result.createObjectStore(t, { keyPath: 'key' });
+      const row = { id: 'r', createdAt: at, updatedAt: at, deletedAt: null, date: '2026-12-20', text: 'Before' };
+      request.transaction!.objectStore('reflections').put(row);
+      request.transaction!.objectStore('meta').put({ key: 'cursor', value: 40 });
+      request.transaction!.objectStore('meta').put({ key: 'account', value: { id: 'u', email: 'a@b.co', hasPassword: true } });
+    };
+    request.onsuccess = () => (request.result.close(), resolve());
+    request.onerror = () => reject(request.error);
+  });
+  vi.resetModules();
+  ({ Store } = await import('../src/lib/store.svelte'));
+  await reopen();
+  const { readMeta } = await import('../src/lib/db');
+  expect(store.reflection('2026-12-20')).toBe('Before');
+  expect(await readMeta()).toMatchObject({ cursor: 0, account: { id: 'u' } });
+  await store.saveMeal({ date: '2026-12-21', time: null, text: 'Biskut' });
+  expect((await readMeta()).waiting).toBeGreaterThan(0);
 });

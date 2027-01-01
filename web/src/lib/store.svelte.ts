@@ -3,6 +3,7 @@ import { readAll, TABLES, write, type Change, type Snapshot } from './db';
 import { goalProgress, type GoalProgress } from './goals';
 import type { Completion } from './heatmap';
 import { HijriCalendar } from './hijri';
+import { byTime, frequentMeals } from './meals';
 import { eventFallsOn, presetEvents } from './observances';
 import {
   isDueOn,
@@ -18,6 +19,7 @@ import type {
   ActivityRecord,
   ActivityStatus,
   CalendarEvent,
+  Meal,
   DateKey,
   Entity,
   FastingRecord,
@@ -82,6 +84,7 @@ const empty = (): Snapshot => ({
   fasts: [],
   wishes: [],
   wishYears: [],
+  meals: [],
 });
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -166,6 +169,10 @@ export class Store {
   /** Newest first. */
   fasts = $derived(this.#live('fasts').sort((a, b) => b.date.localeCompare(a.date)));
   #fastByDate = $derived(new Map(this.fasts.map((f) => [f.date, f])));
+
+  #meals = $derived(this.#live('meals'));
+  #mealsByDate = $derived(groupBy(this.#meals.toSorted(byTime), (m) => m.date));
+  frequentMeals = $derived(frequentMeals(this.#meals, this.today));
 
   #wishYears = $derived(groupBy(this.#live('wishYears'), (y) => y.itemId));
   wishes: WishView[] = $derived(
@@ -720,6 +727,20 @@ export class Store {
   deleteFast = (fast: FastingRecord) => this.#commit([{ table: 'fasts', row: removed(fast) }]);
   restoreFast = (fast: FastingRecord) =>
     this.#commit([{ table: 'fasts', row: touched({ ...fast, deletedAt: null }) }]);
+
+  // Meals
+
+  mealsOn = (date: DateKey) => this.#mealsByDate.get(date) ?? [];
+
+  async saveMeal(input: Pick<Meal, 'date' | 'time' | 'text'>, existing?: Meal) {
+    const row: Meal = { ...(existing ? touched(existing) : created()), ...input, text: input.text.trim() };
+    await this.#commit([{ table: 'meals', row }]);
+    return row;
+  }
+
+  deleteMeal = (meal: Meal) => this.#commit([{ table: 'meals', row: removed(meal) }]);
+  restoreMeal = (meal: Meal) =>
+    this.#commit([{ table: 'meals', row: touched({ ...meal, deletedAt: null }) }]);
 
   // Records
 

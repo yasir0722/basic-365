@@ -7,6 +7,7 @@ const NAMES: Record<TableName, string> = {
   categories: 'Category', activities: 'Activity', schedules: 'Schedule', records: 'Record', statuses: 'Status',
   tags: 'Tag', reflections: 'Reflection', goals: 'Goal', goalActivities: 'Goal activity', goalSteps: 'Goal step',
   events: 'Event', hijriStarts: 'Islamic month', fasts: 'Fast', wishes: 'Wishlist item', wishYears: 'Wishlist year',
+  meals: 'Meal',
 };
 const FIELDS: Record<string, string> = {
   categoryId: 'Category', remindBefore: 'Reminder (minutes before)', startsOn: 'Starts', endsOn: 'Ends', tagIds: 'Tags',

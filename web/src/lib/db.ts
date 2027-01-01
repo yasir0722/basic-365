@@ -2,7 +2,7 @@ import { merge, sameContent } from './merge';
 import type { Entity, TableName, Tables } from './types';
 
 const NAME = 'basic365';
-const VERSION = 5;
+const VERSION = 6;
 export const TABLES: TableName[] = [
   'categories',
   'activities',
@@ -19,6 +19,7 @@ export const TABLES: TableName[] = [
   'fasts',
   'wishes',
   'wishYears',
+  'meals',
 ];
 
 export type Change = { [T in TableName]: { table: T; row: Tables[T] } }[TableName];

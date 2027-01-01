@@ -22,6 +22,7 @@
   const hijri = $derived(store.hijri.on(date));
   const events = $derived(store.eventsOn(date));
   const fast = $derived(store.fast(date));
+  const meals = $derived(store.mealsOn(date));
   const reflection = $derived(store.reflection(date));
   const LABELS = { completed: 'Done', missed: 'Missed', skipped: 'Skipped', overdue: 'Overdue', pending: 'Not yet', upcoming: 'Later' };
 </script>
@@ -77,6 +78,7 @@
       Fasting: {fast.label || FAST_TYPES[fast.type]}{fast.status === 'broken' ? ', not completed' : ''}
     </p>
   {/if}
+  {#if meals.length}<p class="mt-2 text-[15px] break-words">Meals: {meals.map((m) => m.text).join(', ')}</p>{/if}
   {#if expanded && reflection}<p class="mt-3 border-t border-line pt-3 text-[15px] break-words whitespace-pre-line">{reflection}</p>{/if}
 
   <div class="mt-1 -ml-2 flex flex-wrap gap-x-2">

@@ -172,6 +172,14 @@ export interface FastingRecord extends Entity {
   note: string;
 }
 
+/** Something eaten, however small. Not part of the day's completion. */
+export interface Meal extends Entity {
+  date: DateKey;
+  /** `HH:MM` local time, or null when it isn't known. */
+  time: string | null;
+  text: string;
+}
+
 export type WishPriority = 'low' | 'medium' | 'high';
 export type WishStatus = 'considering' | 'planned' | 'purchased' | 'cancelled';
 
@@ -211,6 +219,7 @@ export interface Tables {
   fasts: FastingRecord;
   wishes: WishItem;
   wishYears: WishYear;
+  meals: Meal;
 }
 export type TableName = keyof Tables;
 

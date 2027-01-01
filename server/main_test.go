@@ -275,6 +275,21 @@ func TestPushChecksRows(t *testing.T) {
 	expect(t, a.must(200, "GET", "/sync/status", nil)["rows"], "2")
 }
 
+func TestPushChecksMeals(t *testing.T) {
+	_, web := newTestServer(t, nil)
+	a := newDevice(t, web)
+	a.join()
+	meal := func(id string, time, text any) map[string]any {
+		c := newChange(id, "", 0, func(r map[string]any) { r["time"], r["text"] = time, text })
+		c["table"] = "meals"
+		return c
+	}
+	got := a.push(meal("m1", "10:30", "Biskut"), meal("m2", nil, "Tea"), meal("m3", "25:00", "Tea"), meal("m4", nil, 5))
+	if want := "[ok 1 ok 2 invalid invalid]"; fmt.Sprint(got) != want {
+		t.Errorf("meals: got %v, want %s", got, want)
+	}
+}
+
 func TestPullPages(t *testing.T) {
 	_, web := newTestServer(t, nil)
 	a := newDevice(t, web)

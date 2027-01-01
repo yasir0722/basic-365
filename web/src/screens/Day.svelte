@@ -4,6 +4,7 @@
   import Heatmap from '../components/Heatmap.svelte';
   import GoalRow from '../components/GoalRow.svelte';
   import DailyReflection from '../components/DailyReflection.svelte';
+  import Meals from '../components/Meals.svelte';
   import Overdue from '../components/Overdue.svelte';
   import WeekStrip from '../components/WeekStrip.svelte';
   import { dayNumber, daysInYear, formatDate, relativeDay } from '../lib/dates';
@@ -105,6 +106,8 @@
 {/if}
 
 {#if !future}
+  {#key date}<Meals {date} />{/key}
+
   {#if weekly.length}
     <section class="mt-8">
       <h2 class="heading mb-2">{isToday ? 'This week' : 'That week'}</h2>

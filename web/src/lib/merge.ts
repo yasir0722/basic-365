@@ -9,6 +9,7 @@ const TOGETHER: Partial<Record<TableName, string[]>> = {
   goals: ['kind', 'measure', 'unit', 'target', 'baseline'],
   events: ['date', 'repeats'],
   fasts: ['type', 'label'],
+  meals: ['date', 'time'],
   wishes: ['status', 'actualCost', 'purchasedOn'],
 };
 const BOOKKEEPING = ['id', 'createdAt', 'updatedAt', 'deletedAt'];

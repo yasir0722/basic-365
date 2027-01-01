@@ -123,6 +123,7 @@ var tables = map[string]map[string]check{
 		"estimatedCost": nullable(amount), "actualCost": nullable(amount), "purchasedOn": nullable(date),
 	},
 	"wishYears": {"itemId": id, "year": whole(1900, 3000)},
+	"meals":     {"date": date, "time": nullable(clock), "text": name},
 }
 
 func badField(row map[string]any, fields map[string]check) string {
