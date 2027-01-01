@@ -1,5 +1,5 @@
 import { api, ApiError } from './api';
-import { forgetConflict, link, readMeta, setMeta, unlink, type Conflict, type LinkedAccount } from './db';
+import { forgetConflict, isPaused, link, pauseSync, readMeta, setMeta, unlink, type Conflict, type LinkedAccount } from './db';
 import { notifier } from './notifier.svelte';
 import { connectPush, disconnectPush } from './push';
 import { store } from './store.svelte';
@@ -8,8 +8,25 @@ import { ui } from './ui.svelte';
 
 /** One sync at a time across tabs. Without it, each tab still keeps to one. */
 let queue: Promise<unknown> = Promise.resolve();
-function exclusively<T>(work: () => Promise<T>): Promise<T> {
-  if (navigator.locks) return navigator.locks.request('basic365-sync', work) as Promise<T>;
+async function exclusively<T>(work: () => Promise<T>): Promise<T> {
+  if (navigator.locks) {
+    let started = false;
+    const run = () => ((started = true), work());
+    const waiting = new AbortController();
+    const timer = setTimeout(() => waiting.abort(), 20_000);
+    try {
+      return await navigator.locks.request('basic365-sync', { signal: waiting.signal }, () => {
+        clearTimeout(timer);
+        return run();
+      });
+    } catch (error) {
+      if (started || !waiting.signal.aborted) throw error;
+      // A suspended page can hold this forever. Two syncs at once are safe, only wasteful.
+      return await navigator.locks.request('basic365-sync', { steal: true }, run);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const next = queue.then(work, work);
   queue = next.catch(() => {});
   return next;
@@ -35,6 +52,8 @@ class Account {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #running = false;
   #again = false;
+  /** Ends the requests of the current sync. */
+  #stop = new AbortController();
 
   /** Clashes that still differ from what is stored now. */
   conflicts = $derived(
@@ -53,13 +72,20 @@ class Account {
 
   watch() {
     const now = () => document.visibilityState === 'visible' && this.sync();
+    const onVisibility = () => {
+      const hidden = document.visibilityState === 'hidden';
+      pauseSync(hidden);
+      if (hidden) this.#stop.abort();
+      else this.sync();
+    };
+    pauseSync(document.visibilityState === 'hidden');
     const timer = setInterval(now, 60_000);
     addEventListener('online', now);
-    document.addEventListener('visibilitychange', now);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearInterval(timer);
       removeEventListener('online', now);
-      document.removeEventListener('visibilitychange', now);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }
 
@@ -71,7 +97,8 @@ class Account {
     this.#conflicts = meta.conflicts;
   }
 
-  #soon(delay = 1500) {
+  // Short, because nothing is sent once the app is hidden.
+  #soon(delay = 500) {
     if (!this.user) return;
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => this.sync(), delay);
@@ -80,6 +107,8 @@ class Account {
   /** `asked` is set when the user presses the button. */
   async sync(asked = false): Promise<void> {
     if (!this.user || (this.state === 'signed-out' && !asked)) return;
+    // Changes are kept, and sent when the app is next opened.
+    if (isPaused()) return;
     if (this.#running) {
       this.#again = true;
       return;
@@ -87,12 +116,13 @@ class Account {
     if (!asked && isEditing()) return this.#soon(5000);
     this.#running = true;
     this.state = 'syncing';
+    const { signal } = (this.#stop = new AbortController());
     try {
       const before = this.#conflicts.length;
       const result = await exclusively(async () => {
         // Another tab may have signed out in the meantime.
         if (!(await readMeta()).account) return null;
-        return syncOnce();
+        return syncOnce((method, path, body) => api(method, path, body, signal));
       });
       if (result) {
         if (result.received) {
@@ -110,14 +140,15 @@ class Account {
       }
       if (this.user) await this.updatePush();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) this.state = 'signed-out';
+      if (signal.aborted) this.state = 'idle';
+      else if (error instanceof ApiError && error.status === 401) this.state = 'signed-out';
       else if (error instanceof ApiError && error.status === 0) this.state = 'offline';
       else {
         console.error('Sync failed', error);
         this.state = 'error';
       }
       // Part of it may have been saved.
-      await Promise.all([store.reload(), this.#refresh()]).catch(() => {});
+      if (!isPaused()) await Promise.all([store.reload(), this.#refresh()]).catch(() => {});
     } finally {
       this.#running = false;
       if (this.#again) {

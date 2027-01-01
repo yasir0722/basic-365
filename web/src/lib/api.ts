@@ -9,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let response: Response;
   let reply: any = null;
   try {
@@ -18,7 +18,8 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
       credentials: 'same-origin',
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
+      // Older browsers can't combine the two, and then only the time limit applies.
+      signal: signal && 'any' in AbortSignal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
     });
     if (response.status !== 204) reply = await response.json();
   } catch {

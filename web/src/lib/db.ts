@@ -119,20 +119,98 @@ const got = <T>(request: IDBRequest<T>) =>
     request.onerror = () => reject(request.error);
   });
 
+/** Another window or tab is holding on to the data, so nothing can be saved. */
+export class StorageBusy extends Error {}
+
+// A phone can suspend a hidden page halfway through a transaction. The data then
+// stays locked for every other window, which can't save or even open. So sync,
+// which can always be repeated, doesn't touch the data while the page is hidden.
+let paused = false;
+const syncing = new Set<IDBTransaction>();
+
+export function pauseSync(on: boolean) {
+  paused = on;
+  if (!on) return;
+  for (const tx of syncing) {
+    try {
+      tx.abort();
+    } catch {
+      // It had just finished.
+    }
+  }
+}
+export const isPaused = () => paused;
+
+/** How long to wait for the data before giving up. */
+export const patience = { ms: 8000 };
+
+interface Options {
+  mode?: IDBTransactionMode;
+  /** Part of a sync, so it can be interrupted. */
+  sync?: boolean;
+}
+
 /** Runs `work` in one transaction: all of it is saved, or none. */
 async function transact<T>(
   stores: string[],
   work: (store: (name: string) => IDBObjectStore) => Promise<T>,
+  { mode = 'readwrite', sync = false }: Options = {},
 ): Promise<T> {
-  const db = await open();
-  const tx = db.transaction(stores, 'readwrite');
+  const giveUp = new StorageBusy('The data is in use elsewhere');
+  let tx: IDBTransaction | undefined;
+  let busy = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (error: Error) => void;
+  const stuck = new Promise<never>((_, reject) => (stop = reject));
+  // Starts again at every step, so only standing still counts.
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      busy = true;
+      try {
+        tx?.abort();
+      } catch {
+        // It had just finished.
+      }
+      stop(giveUp);
+    }, patience.ms);
+  };
+  wait();
+  try {
+    const db = await Promise.race([open(), stuck]);
+    if (sync && paused) throw new Error('Sync is paused');
+    tx = db.transaction(stores, mode);
+    if (sync) syncing.add(tx);
+    return await Promise.race([
+      complete(tx, (name) => {
+        wait();
+        return tx!.objectStore(name);
+      }, work),
+      stuck,
+    ]);
+  } catch (error) {
+    // A connection that never opened would keep everything after it waiting too.
+    if (busy && !tx) connection = null;
+    throw busy ? giveUp : error;
+  } finally {
+    clearTimeout(timer);
+    stuck.catch(() => {});
+    if (tx) syncing.delete(tx);
+  }
+}
+
+async function complete<T>(
+  tx: IDBTransaction,
+  store: (name: string) => IDBObjectStore,
+  work: (store: (name: string) => IDBObjectStore) => Promise<T>,
+): Promise<T> {
   const finished = new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();
     tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('The change was cancelled'));
   });
   let result: T;
   try {
-    result = await work((name) => tx.objectStore(name));
+    result = await work(store);
   } catch (error) {
     finished.catch(() => {});
     try {
@@ -184,7 +262,7 @@ export async function readMeta(): Promise<{
       waiting: await got(store('outbox').count()),
       conflicts: await got(store('conflicts').getAll()),
     };
-  });
+  }, { mode: 'readonly' });
 }
 
 export const setMeta = (key: 'account' | 'verified', value: unknown) =>
@@ -224,7 +302,7 @@ export const outgoing = (skip: Set<string>, maxRows = 300, maxLength = 1_500_000
       list.push({ key: p.key, stamp: p.stamp, table: p.table, id: p.id, base, row });
     }
     return list;
-  });
+  }, { mode: 'readonly', sync: true });
 
 /** Marks changes as received by the server. */
 export const settle = (sent: { change: Outgoing; rev: number }[], cursor: { from: number; to: number }) =>
@@ -240,7 +318,7 @@ export const settle = (sent: { change: Outgoing; rev: number }[], cursor: { from
     // Nobody else changed anything in between, so there is nothing to fetch.
     const current = (await got(store('meta').get('cursor')))?.value ?? 0;
     if (current === cursor.from) store('meta').put({ key: 'cursor', value: cursor.to });
-  });
+  }, { sync: true });
 
 /** Saves changes from the server, merging them with any made here. */
 export const receive = (rows: Incoming[], cursor: number): Promise<number> =>
@@ -269,7 +347,7 @@ export const receive = (rows: Incoming[], cursor: number): Promise<number> =>
     }
     store('meta').put({ key: 'cursor', value: cursor });
     return changed;
-  });
+  }, { sync: true });
 
 export const forgetConflict = (key: string) =>
   transact(['conflicts'], async (store) => void store('conflicts').delete(key));
@@ -279,4 +357,4 @@ export const countRows = () =>
     let total = 0;
     for (const table of TABLES) total += await got(store(table).count());
     return total;
-  });
+  }, { mode: 'readonly', sync: true });

@@ -24,6 +24,7 @@
   import Welcome from './screens/Welcome.svelte';
 
   let failed = $state(false);
+  let slow = $state(false);
 
   onMount(() => {
     store.load().then(
@@ -33,7 +34,8 @@
         failed = true;
       },
     );
-    const stops = [store.watch(), account.watch()];
+    const timer = setTimeout(() => (slow = true), 4000);
+    const stops = [store.watch(), account.watch(), () => clearTimeout(timer)];
     return () => stops.forEach((stop) => stop());
   });
 
@@ -57,6 +59,15 @@
     <p class="mt-2 text-muted">
       Your activities are kept in this browser. Private windows and some privacy settings block that. Allow
       site data for this page, then reload.
+    </p>
+    <button class="btn btn-primary mt-5" onclick={() => location.reload()}>Reload</button>
+  </main>
+{:else if !store.ready && slow}
+  <main class="mx-auto max-w-md p-6 pt-24">
+    <h1 class="text-xl font-semibold">Waiting for your data</h1>
+    <p class="mt-2 text-muted">
+      Another Basic 365 window or tab may be using it. Close any others, including ones in your browser, and this page
+      will carry on by itself. Nothing has been deleted.
     </p>
     <button class="btn btn-primary mt-5" onclick={() => location.reload()}>Reload</button>
   </main>

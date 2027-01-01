@@ -1,10 +1,13 @@
 import { timeKey } from './dates';
+import { StorageBusy } from './db';
 import { store } from './store.svelte';
 import type { Activity, ActivityRecord, DateKey, FastingRecord } from './types';
 
 interface Toast {
   text: string;
   actions: { label: string; run: () => void }[];
+  /** Also shown inside an open sheet, which would cover it. */
+  problem?: boolean;
 }
 
 class Ui {
@@ -26,10 +29,10 @@ class Ui {
     else location.hash = path;
   }
 
-  say(text: string, actions: Toast['actions'] = []) {
+  say(text: string, actions: Toast['actions'] = [], problem = false) {
     clearTimeout(this.#timer);
-    this.toast = { text, actions };
-    this.#timer = setTimeout(() => (this.toast = null), actions.length ? 7000 : 4000);
+    this.toast = { text, actions, problem };
+    this.#timer = setTimeout(() => (this.toast = null), problem ? 12_000 : actions.length ? 7000 : 4000);
   }
 
   hush() {
@@ -51,7 +54,13 @@ export async function attempt<T>(work: () => Promise<T>): Promise<T | undefined>
     return await work();
   } catch (error) {
     console.error(error);
-    ui.say('That wasn’t saved. Your browser’s storage may be full or blocked.');
+    ui.say(
+      error instanceof StorageBusy
+        ? 'That wasn’t saved, because another Basic 365 window or tab is using your data. Close the others, then try again.'
+        : 'That wasn’t saved. Your browser’s storage may be full or blocked.',
+      [],
+      true,
+    );
   }
 }
 

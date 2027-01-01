@@ -241,10 +241,20 @@ export class Store {
   watch() {
     const tick = () => (this.now = new Date());
     const timer = setInterval(tick, 20_000);
-    const onVisible = () => document.visibilityState === 'visible' && tick();
+    // Reading while hidden could leave the data locked if the phone suspends this page.
+    let outdated = false;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      tick();
+      if (outdated) this.reload();
+      outdated = false;
+    };
     document.addEventListener('visibilitychange', onVisible);
     this.#channel = new BroadcastChannel('basic365');
-    this.#channel.onmessage = () => this.reload();
+    this.#channel.onmessage = () => {
+      if (document.visibilityState === 'visible') this.reload();
+      else outdated = true;
+    };
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);

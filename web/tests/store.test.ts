@@ -292,3 +292,60 @@ it('upgrades a database from the first release without losing data', async () =>
   expect(store.fasts).toEqual([]);
   expect(store.wishes).toEqual([]);
 });
+
+describe('when another window holds the data', () => {
+  /** Keeps every table locked until released, like a suspended page. */
+  async function hold() {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open('basic365');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const tx = db.transaction([...db.objectStoreNames], 'readwrite');
+    let held = true;
+    const spin = () => {
+      if (held) tx.objectStore('meta').get('x').onsuccess = spin;
+    };
+    spin();
+    return () => ((held = false), new Promise((done) => (tx.oncomplete = done)).then(() => db.close()));
+  }
+
+  it('gives up on saving, says so, and saves nothing later', async () => {
+    const { patience, StorageBusy } = await import('../src/lib/db');
+    patience.ms = 60;
+    const release = await hold();
+    await expect(store.saveReflection('2026-12-21', 'Lost')).rejects.toBeInstanceOf(StorageBusy);
+    await release();
+    await reopen();
+    expect(store.reflection('2026-12-21')).toBe('');
+    await store.saveReflection('2026-12-21', 'Kept');
+    expect(store.reflection('2026-12-21')).toBe('Kept');
+  });
+
+  it('opens by itself once the data is free', async () => {
+    const release = await hold();
+    const opening = new Store();
+    const loaded = opening.load();
+    expect(opening.ready).toBe(false);
+    await release();
+    await loaded;
+    expect(opening.ready).toBe(true);
+  });
+
+  it('stops syncing while hidden, but still saves', async () => {
+    const db = await import('../src/lib/db');
+    db.pauseSync(true);
+    await expect(db.outgoing(new Set())).rejects.toThrow();
+    await expect(db.receive([], 5)).rejects.toThrow();
+    await store.saveReflection('2026-12-21', 'Kept');
+    db.pauseSync(false);
+    expect(await db.outgoing(new Set())).toEqual([]);
+    const interrupted = db.receive([], 5);
+    await Promise.resolve();
+    await Promise.resolve();
+    db.pauseSync(true);
+    await interrupted.catch(() => {});
+    db.pauseSync(false);
+    await db.receive([], 9);
+    expect((await db.readMeta()).cursor).toBe(9);
+  });
+});
