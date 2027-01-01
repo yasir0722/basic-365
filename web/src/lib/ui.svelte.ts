@@ -1,5 +1,6 @@
 import { timeKey } from './dates';
 import { Outdated, StorageBusy } from './db';
+import { isKahfi, nameOn } from './names';
 import { store } from './store.svelte';
 import type { Activity, ActivityRecord, DateKey, FastingRecord } from './types';
 
@@ -117,9 +118,9 @@ export function removeFastWithUndo(fast: FastingRecord) {
   });
 }
 
-/** Records in one tap when there is nothing to measure; otherwise asks. */
+/** Records in one tap when there is nothing to ask; otherwise asks. */
 export function quickRecord(activity: Activity, date: DateKey) {
-  if (activity.measures.length > 0) return ui.open(activity, date);
+  if (activity.measures.length > 0 || isKahfi(activity)) return ui.open(activity, date);
   return attemptOnce(`record ${activity.id} ${date}`, async () => {
     const news = watchGoals();
     const record = await store.saveRecord({
@@ -130,7 +131,7 @@ export function quickRecord(activity: Activity, date: DateKey) {
       tagIds: [],
       note: '',
     });
-    ui.say(`${activity.name} recorded${news()}`, [
+    ui.say(`${nameOn(activity, date)} recorded${news()}`, [
       { label: 'Add reflection', run: () => ui.open(activity, date, record) },
       { label: 'Undo', run: () => attempt(() => store.deleteRecord(record)) },
     ]);

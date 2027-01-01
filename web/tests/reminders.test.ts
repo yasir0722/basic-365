@@ -1,3 +1,4 @@
+import { nameOn } from '../src/lib/names';
 import { expect, it } from 'vitest';
 import { activityReminders, checkIn, dueNow, prune } from '../src/lib/reminders';
 import type { OccurrenceStatus } from '../src/lib/types';
@@ -50,4 +51,11 @@ it('checks in only when something is open', () => {
 it('forgets old entries', () => {
   const now = at('12:00');
   expect(prune({ shown: { a: now - 3 * 864e5, b: now }, snoozed: {} }, now).shown).toEqual({ b: now });
+});
+
+it('calls Zohor Jumaat on Fridays only', () => {
+  const on = (date: string) =>
+    activityReminders([{ ...due('pending', 10, '13:15'), activity: { id: 'z', name: 'Zohor', remindBefore: 10 }, date }])[0].title;
+  expect([on('2026-12-31'), on('2027-01-01'), on('2027-01-02')]).toEqual(['Zohor', 'Jumaat', 'Zohor']);
+  expect(nameOn({ name: 'Asar' }, '2027-01-01')).toBe('Asar');
 });

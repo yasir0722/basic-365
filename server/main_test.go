@@ -411,6 +411,24 @@ func TestReminders(t *testing.T) {
 	expect(t, at("2026-12-31 07:50"), "[]") // signed out
 }
 
+func TestNameOn(t *testing.T) {
+	// 1 January 2027 is a Friday.
+	expect(t, []string{nameOn("Zohor", "2027-01-01"), nameOn(" zuhur", "2027-01-01"), nameOn("Asar", "2027-01-01"), nameOn("Zohor", "2027-01-02")},
+		"[Jumaat Jumaat Asar Zohor]")
+	before, at := 10, "13:15"
+	p := plan{
+		activities: []activityRow{{ID: "z", Name: "Zohor", RemindBefore: &before}},
+		schedules:  map[string][]scheduleRow{"z": {{ActivityID: "z", Kind: "daily", Time: &at, StartsOn: "2026-12-01"}}},
+	}
+	for day, want := range map[string]string{"2027-01-01": "Jumaat", "2027-01-02": "Zohor"} {
+		now, _ := time.Parse("2006-01-02 15:04", day+" 13:05")
+		list := p.due(subscription{timezone: "UTC"}, now)
+		if len(list) != 1 || list[0].Title != want {
+			t.Errorf("%s: %v", day, list)
+		}
+	}
+}
+
 // The sending itself, up to the point where a browser would decrypt it.
 func TestPushMessage(t *testing.T) {
 	s, _ := newTestServer(t, nil)

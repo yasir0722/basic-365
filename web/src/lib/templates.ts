@@ -32,7 +32,19 @@ export const SEED_TAGS: ReflectionTag[] = [
   { ...seed(105), label: 'Stayed focused', kind: 'well', categoryId: null },
   { ...seed(106), label: 'Distracted', kind: 'improve', categoryId: null },
   { ...seed(107), label: 'Low energy', kind: 'improve', categoryId: null },
+  { ...seed(108), label: 'Sampai awal', kind: 'well', categoryId: RELIGION },
+  { ...seed(109), label: 'Sampai lewat', kind: 'improve', categoryId: RELIGION },
+  { ...seed(110), label: 'First 10', kind: 'well', categoryId: RELIGION },
+  { ...seed(111), label: 'Last 10', kind: 'well', categoryId: RELIGION },
+  { ...seed(112), label: 'Full', kind: 'well', categoryId: RELIGION },
+  { ...seed(113), label: 'Partially', kind: 'well', categoryId: RELIGION },
 ];
+/** How much of Al-Kahfi was recited: one of these, and only for that activity. */
+export const KAHFI_TAGS = [110, 111, 112, 113].map((n) => seed(n).id);
+/** Offered for Jumaat only. */
+export const JUMAAT_TAGS = [seed(108).id, seed(109).id];
+/** Not for Jumaat: always in congregation at the mosque, and late means arriving late. */
+export const PRAYER_TAGS = [seed(101).id, seed(102).id, seed(103).id];
 
 export interface Template {
   name: string;
@@ -63,6 +75,7 @@ export const TEMPLATES: Template[] = [
     measures: () => [newMeasure('quantity', 'pages'), newMeasure('duration')],
     rule: daily,
   },
+  { ...prayer('Recite Kahfi'), rule: { ...daily, kind: 'weekdays', days: [5] } },
   {
     name: 'Swimming',
     categoryId: HEALTH,

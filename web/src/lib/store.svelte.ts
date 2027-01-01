@@ -13,7 +13,8 @@ import {
   scheduleOn,
 } from './schedule';
 import { isOpen, type WishView } from './wishlist';
-import { SEED_CATEGORIES, SEED_TAGS, type Template } from './templates';
+import { isJumaat, isKahfi } from './names';
+import { JUMAAT_TAGS, KAHFI_TAGS, PRAYER_TAGS, SEED_CATEGORIES, SEED_TAGS, type Template } from './templates';
 import type {
   Activity,
   ActivityRecord,
@@ -322,8 +323,21 @@ export class Store {
     return scheduleOn(this.#schedules.get(activityId) ?? [], date);
   }
 
-  tagsFor(activity: Activity): ReflectionTag[] {
-    return this.tags.filter((t) => !t.categoryId || t.categoryId === activity.categoryId);
+  /** The tags to offer, and any in `chosen` so they can be taken off again. */
+  tagsFor(activity: Activity, date: DateKey, chosen: string[] = []): ReflectionTag[] {
+    const jumaat = isJumaat(activity, date);
+    const kahfi = isKahfi(activity);
+    const hidden = [
+      ...(jumaat ? [] : JUMAAT_TAGS),
+      ...(kahfi ? [] : KAHFI_TAGS),
+      // The ones about a daily prayer.
+      ...(jumaat || kahfi ? PRAYER_TAGS : []),
+    ];
+    const offered = this.tags.filter(
+      (t) => chosen.includes(t.id) || ((!t.categoryId || t.categoryId === activity.categoryId) && !hidden.includes(t.id)),
+    );
+    // The ones made for the day come first.
+    return offered.sort((a, b) => Number(JUMAAT_TAGS.includes(b.id)) - Number(JUMAAT_TAGS.includes(a.id)));
   }
 
   #occurrence(activity: Activity, schedule: Schedule, date: DateKey): Occurrence {

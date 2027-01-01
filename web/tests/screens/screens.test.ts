@@ -145,3 +145,42 @@ it('asks an old window to reload after an update', async () => {
   expect(document.body.textContent).toContain('Basic 365 was updated in another window');
   expect(button('Reload')).toBeTruthy();
 });
+
+it('shows Zohor as Jumaat on a Friday, without renaming the activity', async () => {
+  const { defaultRule } = await import('../../src/lib/schedule');
+  const [id] = await store.addActivities([{ name: 'Zohor', categoryId: store.categories[0].id, measures: [], rule: defaultRule() }]);
+  for (const [date, name] of [['2027-01-01', 'Jumaat'], ['2027-01-02', 'Zohor']]) {
+    document.body.innerHTML = '';
+    await show('../../src/components/ActivityRow.svelte', { activity: store.activity(id), date, records: [], status: 'pending' });
+    expect(document.body.textContent).toContain(name);
+  }
+  expect(store.activity(id)!.name).toBe('Zohor');
+});
+
+it('records one amount for Recite Kahfi, and asks when none is chosen', async () => {
+  const { TEMPLATES } = await import('../../src/lib/templates');
+  const { quickRecord, ui } = await import('../../src/lib/ui.svelte');
+  const [id] = await store.addTemplates(TEMPLATES.filter((t) => t.name === 'Recite Kahfi'));
+  await quickRecord(store.activity(id)!, store.today);
+  expect(ui.sheet?.activity.id).toBe(id);
+  expect(store.recordsOf(id)).toEqual([]);
+  await show('../../src/components/RecordSheet.svelte', { activity: store.activity(id), date: store.today });
+  button('Save record').click();
+  await settle();
+  expect(find('dialog').textContent).toContain('Choose how much you recited.');
+  const choose = (label: string) =>
+    [...document.querySelectorAll('label')].find((l) => l.textContent!.trim() === label)!.querySelector('input')!.click();
+  choose('Full');
+  choose('First 10');
+  button('Save record').click();
+  await settle(60);
+  expect(store.recordsOf(id)[0].tagIds.map((t) => store.tag(t)!.label)).toEqual(['First 10']);
+});
+
+it('adds a ready-made activity from the New activity page', async () => {
+  await show('../../src/screens/ActivityForm.svelte');
+  button('Recite Kahfi').click();
+  await settle(60);
+  expect(store.activities.map((a) => a.name)).toEqual(['Recite Kahfi']);
+  expect(store.scheduleOf(store.activities[0].id)).toMatchObject({ kind: 'weekdays', days: [5] });
+});

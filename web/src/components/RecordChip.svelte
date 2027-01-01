@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { nameOn } from '../lib/names';
   import { timeKey } from '../lib/dates';
   import { formatValue } from '../lib/measures';
   import { store } from '../lib/store.svelte';
@@ -17,6 +18,6 @@
 
 <button
   class="block min-h-8 max-w-full truncate rounded-md border border-line bg-bg px-2.5 text-sm hover:border-field"
-  aria-label={`Edit ${activity.name} record: ${text}`}
+  aria-label={`Edit ${nameOn(activity, record.date)} record: ${text}`}
   onclick={() => ui.open(activity, record.date, record)}>{text}</button
 >

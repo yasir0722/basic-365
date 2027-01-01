@@ -3,6 +3,7 @@
   import { dayNumber, relativeDay } from '../lib/dates';
   import { formatHijri } from '../lib/hijri';
   import { FAST_TYPES } from '../lib/observances';
+  import { nameOn } from '../lib/names';
   import { store } from '../lib/store.svelte';
   import type { DateKey } from '../lib/types';
   import RecordChip from './RecordChip.svelte';
@@ -46,7 +47,7 @@
       {#each due as item (item.activity.id)}
         <li>
           <span class="flex justify-between gap-3">
-            <span class="min-w-0 break-words">{item.activity.name}</span>
+            <span class="min-w-0 break-words">{nameOn(item.activity, date)}</span>
             <span class="shrink-0 text-sm text-muted">{LABELS[item.status]}</span>
           </span>
           {#if expanded && item.records.length}
@@ -59,7 +60,7 @@
       {#each others as item (item.activity.id)}
         <li>
           <span class="flex justify-between gap-3">
-            <span class="min-w-0 break-words">{item.activity.name}</span>
+            <span class="min-w-0 break-words">{nameOn(item.activity, date)}</span>
             <span class="shrink-0 text-sm text-muted"
               >{item.records.length} {item.records.length === 1 ? 'record' : 'records'}</span
             >

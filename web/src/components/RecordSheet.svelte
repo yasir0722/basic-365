@@ -4,8 +4,10 @@
   import { onMount, untrack } from 'svelte';
   import { relativeDay, timeKey } from '../lib/dates';
   import { KINDS, parseValues } from '../lib/measures';
+  import { isKahfi, nameOn } from '../lib/names';
   import { store } from '../lib/store.svelte';
   import type { Activity, ActivityRecord, DateKey, Measure, ReflectionTag } from '../lib/types';
+  import { KAHFI_TAGS } from '../lib/templates';
   import { attempt, keepStorage, removeWithUndo, suggestedTime, ui, watchGoals } from '../lib/ui.svelte';
   import SheetNotice from './SheetNotice.svelte';
 
@@ -43,7 +45,10 @@
   let atTime = $state(
     start.record ? timeKey(new Date(start.record.at)) : suggestedTime(start.activity, start.date),
   );
-  let tagIds = $state<string[]>([...(start.record?.tagIds ?? [])]);
+  // Kept apart from the other tags, as only one can be chosen.
+  const kahfi = isKahfi(start.activity);
+  let amount = $state(kahfi ? start.record?.tagIds.find((id) => KAHFI_TAGS.includes(id)) : undefined);
+  let tagIds = $state<string[]>((start.record?.tagIds ?? []).filter((id) => !kahfi || !KAHFI_TAGS.includes(id)));
   let note = $state(start.record?.note ?? '');
   let newTag = $state('');
   let newTagKind = $state<ReflectionTag['kind'] | null>(null);
@@ -52,7 +57,8 @@
     { kind: 'well', title: 'Went well' },
     { kind: 'improve', title: 'Needs improvement' },
   ] as const;
-  const tags = $derived(store.tagsFor(activity));
+  const tags = $derived(store.tagsFor(activity, onDate || date, tagIds));
+  const amounts = $derived(kahfi ? tags.filter((t) => KAHFI_TAGS.includes(t.id)) : []);
   const occurrence = $derived(store.occurrencesOn(date).find((o) => o.activity.id === activity.id));
   const undecided = $derived(!record && occurrence && occurrence.records.length === 0);
   const decided = $derived(occurrence?.status === 'missed' || occurrence?.status === 'skipped');
@@ -69,6 +75,10 @@
     const parsed = parseValues(measures, values, note);
     if ('error' in parsed) {
       error = parsed.error;
+      return;
+    }
+    if (kahfi && !amount) {
+      error = 'Choose how much you recited.';
       return;
     }
     if (!onDate || !atTime || onDate > store.today) {
@@ -88,7 +98,7 @@
           date: onDate,
           time: atTime,
           values: parsed.values,
-          tagIds: $state.snapshot(tagIds),
+          tagIds: [...(amount ? [amount] : []), ...$state.snapshot(tagIds)],
           note,
         },
         record,
@@ -98,7 +108,7 @@
     if (!saved) return;
     keepStorage();
     dialog.close();
-    ui.say((record ? 'Changes saved' : `${activity.name} recorded`) + news());
+    ui.say((record ? 'Changes saved' : `${nameOn(activity, onDate)} recorded`) + news());
   }
 
   async function decide(status: 'missed' | 'skipped' | null) {
@@ -131,7 +141,7 @@
   <form onsubmit={save} oninput={() => ((touched = true), (error = ''))} novalidate>
     <header class="flex items-start justify-between gap-3">
       <div>
-        <h2 id="sheet-title" class="text-xl font-semibold break-words">{activity.name}</h2>
+        <h2 id="sheet-title" class="text-xl font-semibold break-words">{nameOn(activity, date)}</h2>
         <p class="text-sm text-muted">
           {record ? 'Edit record' : 'New record'} · {relativeDay(date, store.today)}
         </p>
@@ -169,11 +179,24 @@
 
     {#if journal}{@render noteField()}{/if}
 
+    {#if kahfi}
+      <fieldset class="mt-4">
+        <legend class="label">How much?</legend>
+        <div class="flex flex-wrap gap-2">
+          {#each amounts as tag (tag.id)}
+            <label class="chip">
+              <input class="sr-only" type="radio" name="amount" value={tag.id} bind:group={amount} />{tag.label}
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+    {/if}
+
     {#each groups as { kind, title } (kind)}
       <fieldset class="mt-4">
         <legend class="label">{title}</legend>
         <div class="flex flex-wrap gap-2">
-          {#each tags.filter((t) => t.kind === kind) as tag (tag.id)}
+          {#each tags.filter((t) => t.kind === kind && !amounts.includes(t)) as tag (tag.id)}
             <label class="chip">
               <input class="sr-only" type="checkbox" value={tag.id} bind:group={tagIds} />{tag.label}
             </label>
@@ -229,7 +252,7 @@
         class="btn-text mt-2 text-danger"
         onclick={() => {
           dialog.close();
-          removeWithUndo(record, activity.name);
+          removeWithUndo(record, nameOn(activity, date));
         }}>Delete record</button
       >
     {:else if undecided}

@@ -3,6 +3,7 @@
   import Minus from '@lucide/svelte/icons/minus';
   import Plus from '@lucide/svelte/icons/plus';
   import { describeMeasures } from '../lib/measures';
+  import { nameOn } from '../lib/names';
   import { store } from '../lib/store.svelte';
   import type { Activity, ActivityRecord, DateKey, OccurrenceStatus } from '../lib/types';
   import { quickRecord, removeWithUndo, ui } from '../lib/ui.svelte';
@@ -34,7 +35,7 @@
 
   function toggle() {
     if (!done) return quickRecord(activity, date);
-    if (records.length === 1 && shown.length === 0) return removeWithUndo(records[0], activity.name);
+    if (records.length === 1 && shown.length === 0) return removeWithUndo(records[0], nameOn(activity, date));
     ui.open(activity, date, records.at(-1));
   }
 </script>
@@ -44,7 +45,7 @@
     class="group grid size-11 shrink-0 place-items-center rounded-full"
     disabled={future}
     aria-pressed={status ? done : undefined}
-    aria-label={status ? `${activity.name} completed` : `Record ${activity.name}`}
+    aria-label={status ? `${nameOn(activity, date)} completed` : `Record ${nameOn(activity, date)}`}
     onclick={toggle}
   >
     <span
@@ -66,7 +67,7 @@
       onclick={() => ui.open(activity, date, done && !activity.measures.length ? records.at(-1) : undefined)}
     >
       <span class="min-w-0 flex-1">
-        <span class={['block font-medium break-words', settled && 'text-muted']}>{activity.name}</span>
+        <span class={['block font-medium break-words', settled && 'text-muted']}>{nameOn(activity, date)}</span>
         {#if activity.measures.length && records.length === 0}
           <span class="block text-sm text-muted">{describeMeasures(activity.measures)}</span>
         {/if}

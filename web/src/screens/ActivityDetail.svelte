@@ -7,6 +7,7 @@
   import { REMINDER_OPTIONS } from '../lib/reminders';
   import { describeRule } from '../lib/schedule';
   import { store } from '../lib/store.svelte';
+  import { KAHFI_TAGS } from '../lib/templates';
   import type { Activity } from '../lib/types';
   import { attempt, ui } from '../lib/ui.svelte';
 
@@ -89,7 +90,7 @@
             </span>
             {#each tags as tag (tag.id)}
               <span class="mt-1 block text-sm text-muted"
-                >{tag.kind === 'well' ? 'Went well' : 'Needs improvement'}: {tag.label}</span
+                >{KAHFI_TAGS.includes(tag.id) ? '' : tag.kind === 'well' ? 'Went well: ' : 'Needs improvement: '}{tag.label}</span
               >
             {/each}
             {#if record.note}<span class="mt-1 block text-sm break-words whitespace-pre-line">{record.note}</span>{/if}

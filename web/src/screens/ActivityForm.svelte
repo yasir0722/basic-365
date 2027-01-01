@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Plus from '@lucide/svelte/icons/plus';
   import { untrack } from 'svelte';
   import { WEEKDAYS } from '../lib/dates';
   import { KINDS, newMeasure } from '../lib/measures';
@@ -6,8 +7,9 @@
   import { defaultRule, ruleError } from '../lib/schedule';
   import { notifier } from '../lib/notifier.svelte';
   import { store } from '../lib/store.svelte';
+  import { TEMPLATES, type Template } from '../lib/templates';
   import type { Activity, Measure, MeasureKind, ScheduleKind, ScheduleRule } from '../lib/types';
-  import { attempt, keepStorage, ui } from '../lib/ui.svelte';
+  import { attempt, attemptOnce, keepStorage, ui } from '../lib/ui.svelte';
 
   let { activity }: { activity?: Activity } = $props();
 
@@ -58,6 +60,17 @@
     }
   }
 
+  const suggestions = $derived(
+    TEMPLATES.filter((t) => !store.activities.some((a) => a.name.trim().toLowerCase() === t.name.toLowerCase())),
+  );
+  const addReady = (template: Template) =>
+    attemptOnce(`template ${template.name}`, async () => {
+      await store.addTemplates([template]);
+      keepStorage();
+      ui.say(`${template.name} added`);
+      ui.go('/activities', true);
+    });
+
   const back = original ? `/activities/${original.id}` : '/activities';
 
   async function save(event: SubmitEvent) {
@@ -89,6 +102,19 @@
 </script>
 
 <h1 class="text-2xl font-semibold tracking-tight">{original ? 'Edit activity' : 'New activity'}</h1>
+
+{#if !original && suggestions.length}
+  <section class="mt-6">
+    <h2 class="label">Ready-made</h2>
+    <div class="flex flex-wrap gap-2">
+      {#each suggestions as template (template.name)}
+        <button type="button" class="chip" onclick={() => addReady(template)}
+          ><Plus size={16} class="text-accent" aria-hidden="true" />{template.name}</button
+        >
+      {/each}
+    </div>
+  </section>
+{/if}
 
 <form class="mt-6 space-y-7" onsubmit={save} novalidate>
   <label class="block">

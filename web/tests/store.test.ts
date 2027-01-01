@@ -486,3 +486,32 @@ it('reports a save that is too far along to stop by its real outcome', async () 
     IDBDatabase.prototype.transaction = transaction;
   }
 });
+
+it('offers "Sampai awal" and "Sampai lewat" for Jumaat only, and keeps what was already chosen', async () => {
+  const religion = store.categories.find((c) => c.name === 'Religion')!.id;
+  const zohor = store.activity(await add({ name: 'Zohor', categoryId: religion }))!;
+  const asar = store.activity(await add({ name: 'Asar', categoryId: religion }))!;
+  const labels = (...args: Parameters<typeof store.tagsFor>) => store.tagsFor(...args).map((t) => t.label);
+  expect(labels(zohor, '2027-01-01').slice(0, 2)).toEqual(['Sampai awal', 'Sampai lewat']);
+  expect(labels(zohor, '2027-01-01').join()).not.toContain('Solat');
+  for (const list of [labels(zohor, '2027-01-02'), labels(asar, '2027-01-01')]) {
+    expect(list.join()).not.toContain('Sampai');
+    expect(list).toContain('Solat berjemaah');
+    expect(list).toContain('Solat lewat');
+  }
+  const old = store.tags.find((t) => t.label === 'Solat berjemaah')!.id;
+  expect(labels(zohor, '2027-01-01', [old])).toContain('Solat berjemaah');
+});
+
+it('asks how much only for Recite Kahfi, which falls on Fridays', async () => {
+  const { TEMPLATES } = await import('../src/lib/templates');
+  const [id] = await store.addTemplates(TEMPLATES.filter((t) => t.name === 'Recite Kahfi'));
+  go('2027-01-01T10:00:00');
+  expect(store.occurrencesOn('2027-01-01').map((o) => o.activity.id)).toEqual([id]);
+  expect(store.occurrencesOn('2027-01-02')).toEqual([]);
+  const labels = (name: string) =>
+    store.tagsFor({ ...store.activity(id)!, name }, '2027-01-01').map((t) => t.label).join();
+  expect(labels('Recite Kahfi')).toContain('First 10,Last 10,Full,Partially');
+  expect(labels('Recite Kahfi')).not.toMatch(/Solat|Sampai/);
+  expect(labels('Zohor') + labels('Asar')).not.toMatch(/First 10|Partially/);
+});

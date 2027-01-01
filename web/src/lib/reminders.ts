@@ -1,4 +1,5 @@
 import { toMoment } from './dates';
+import { nameOn } from './names';
 import type { Activity, DateKey, OccurrenceStatus, ScheduleRule } from './types';
 
 export interface Reminder {
@@ -50,7 +51,7 @@ export function activityReminders(occurrences: Due[]): Reminder[] {
     return {
       key: `${activity.id}:${date}:${schedule.time}:${before}`,
       at: toMoment(date, schedule.time).getTime() - before * MINUTE,
-      title: activity.name,
+      title: nameOn(activity, date),
       body: `Scheduled for ${schedule.time}`,
       date,
       activityId: activity.id,

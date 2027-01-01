@@ -10,6 +10,7 @@
   import { dayNumber, daysInYear, formatDate, relativeDay } from '../lib/dates';
   import { formatHijri } from '../lib/hijri';
   import { FAST_TYPES, suggestedFasts } from '../lib/observances';
+  import { nameOn } from '../lib/names';
   import { store } from '../lib/store.svelte';
   import type { DateKey } from '../lib/types';
   import { formatMoney, summarise } from '../lib/wishlist';
@@ -140,7 +141,7 @@
         {#each anytime as activity (activity.id)}
           <button class="chip max-w-full" onclick={() => quickRecord(activity, date)}>
             <Plus size={16} class="shrink-0 text-accent" aria-hidden="true" /><span class="truncate"
-              >{activity.name}</span
+              >{nameOn(activity, date)}</span
             >
           </button>
         {/each}

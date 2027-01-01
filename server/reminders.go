@@ -203,6 +203,17 @@ func (p plan) open(activity, day string) *scheduleRow {
 	return nil
 }
 
+// nameOn is what an activity is called on a date: on Fridays, Zohor is Jumaat.
+// The app's nameOn does the same.
+func nameOn(name, day string) string {
+	t, err := time.Parse(time.DateOnly, day)
+	prayer := strings.ToLower(strings.TrimSpace(name))
+	if err == nil && t.Weekday() == time.Friday && (prayer == "zohor" || prayer == "zuhur") {
+		return "Jumaat"
+	}
+	return name
+}
+
 // due lists what a device should be told at this moment.
 func (p plan) due(sub subscription, now time.Time) []notification {
 	zone, err := time.LoadLocation(sub.timezone)
@@ -236,7 +247,7 @@ func (p plan) due(sub subscription, now time.Time) []notification {
 				path = "/day/" + day
 			}
 			list = append(list, notification{
-				Title: a.Name, Body: "Scheduled for " + *sc.Time, Path: path,
+				Title: nameOn(a.Name, day), Body: "Scheduled for " + *sc.Time, Path: path,
 				Tag: fmt.Sprintf("%s:%s:%s:%d", a.ID, day, *sc.Time, *a.RemindBefore),
 			})
 		}
