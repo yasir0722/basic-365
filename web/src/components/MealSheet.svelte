@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { MAX_CALORIES } from '../lib/meals';
   import { store } from '../lib/store.svelte';
   import type { Meal } from '../lib/types';
   import { attempt, ui } from '../lib/ui.svelte';
@@ -11,6 +12,8 @@
   const meal = untrack(() => given);
   let text = $state(meal.text);
   let time = $state(meal.time ?? '');
+  let calories = $state<number | null>(meal.calories ?? null);
+  let caloriesField: HTMLInputElement;
   let error = $state('');
 
   async function save(e: SubmitEvent, close: () => void) {
@@ -19,7 +22,12 @@
       error = 'Write what you ate.';
       return;
     }
-    if (await attempt(() => store.saveMeal({ date: meal.date, time: time || null, text }, meal))) {
+    // The browser also catches letters and decimals, which would read as empty.
+    if (!caloriesField.validity.valid) {
+      error = `Calories must be a whole number up to ${MAX_CALORIES.toLocaleString('en-GB')}.`;
+      return;
+    }
+    if (await attempt(() => store.saveMeal({ date: meal.date, time: time || null, text, calories: calories ?? null }, meal))) {
       close();
       ui.say('Changes saved');
     }
@@ -40,10 +48,19 @@
         <span class="label">What you ate</span>
         <input class="input" maxlength="200" autocomplete="off" bind:value={text} />
       </label>
-      <label class="block w-40">
-        <span class="label">Time (optional)</span>
-        <input class="input" type="time" bind:value={time} />
-      </label>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block">
+          <span class="label">Time (optional)</span>
+          <input class="input" type="time" bind:value={time} />
+        </label>
+        <label class="block">
+          <span class="label">Calories (optional)</span>
+          <input
+            class="input" type="number" min="0" max={MAX_CALORIES} step="1" inputmode="numeric" autocomplete="off" placeholder="kcal"
+            bind:value={calories} bind:this={caloriesField}
+          />
+        </label>
+      </div>
       <p role="alert" class="text-sm font-medium text-danger empty:hidden">{error}</p>
       <button class="btn btn-primary w-full">Save changes</button>
       <button type="button" class="btn-text text-danger" onclick={() => remove(close)}>Delete meal</button>

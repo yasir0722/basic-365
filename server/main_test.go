@@ -395,6 +395,18 @@ func TestPushChecksMeals(t *testing.T) {
 	if want := "[ok 1 ok 2 invalid invalid]"; fmt.Sprint(got) != want {
 		t.Errorf("meals: got %v, want %s", got, want)
 	}
+	eaten := func(id string, calories any) map[string]any {
+		c := meal(id, nil, "Tea")
+		c["row"].(map[string]any)["calories"] = calories
+		return c
+	}
+	target := func(base int, calories any) map[string]any {
+		c := newChange("preferences", "", int64(base), func(r map[string]any) { r["calorieTarget"] = calories })
+		c["table"] = "preferences"
+		return c
+	}
+	expect(t, a.push(eaten("c1", 120), eaten("c2", nil), eaten("c3", -1), eaten("c4", 1.5), eaten("c5", "120")), "[ok 3 ok 4 invalid invalid invalid]")
+	expect(t, a.push(target(0, 1800), target(5, nil), target(6, 0)), "[ok 5 ok 6 invalid]")
 }
 
 func TestPullPages(t *testing.T) {

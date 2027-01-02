@@ -14,7 +14,7 @@ import {
   scheduleOn,
 } from './schedule';
 import { isOpen, type WishView } from './wishlist';
-import { isJumaat, isKahfi } from './names';
+import { isJumaat, isKahfi, solatTime } from './names';
 import { JUMAAT_TAGS, KAHFI_TAGS, PRAYER_TAGS, ZOHOR_TAG, SEED_CATEGORIES, SEED_TAGS, type Template } from './templates';
 import type {
   Activity,
@@ -88,6 +88,7 @@ const empty = (): Snapshot => ({
   wishes: [],
   wishYears: [],
   meals: [],
+  preferences: [],
 });
 
 function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
@@ -106,6 +107,9 @@ const applied = <T>(now: T[], seen: T[], wanted: T[]) => [
   ...now.filter((x) => wanted.includes(x) || !seen.includes(x)),
   ...wanted.filter((x) => !now.includes(x) && !seen.includes(x)),
 ];
+
+/** The same on every device, so there is only ever one. */
+const PREFERENCES = 'preferences';
 
 const slot = (activityId: string, date: DateKey) => `${activityId}:${date}`;
 
@@ -184,6 +188,22 @@ export class Store {
   #meals = $derived(this.#live('meals'));
   #mealsByDate = $derived(groupBy(this.#meals.toSorted(byTime), (m) => m.date));
   frequentMeals = $derived(frequentMeals(this.#meals, this.today));
+
+  #preferences = $derived(this.#live('preferences').find((p) => p.id === PREFERENCES));
+  calorieTarget = $derived(this.#preferences?.calorieTarget ?? null);
+
+  /** The five daily prayers that the user keeps track of by day, in order. */
+  solat = $derived(
+    this.activeActivities
+      .flatMap((activity) => {
+        const usual = solatTime(activity);
+        const schedule = this.scheduleOf(activity.id);
+        if (!usual || (schedule?.kind !== 'daily' && schedule?.kind !== 'weekdays')) return [];
+        const reminds = !!schedule.time && (activity.remindBefore ?? null) !== null;
+        return { activity, schedule, usual, reminds };
+      })
+      .sort((a, b) => a.usual.time!.localeCompare(b.usual.time!)),
+  );
 
   #wishYears = $derived(groupBy(this.#live('wishYears'), (y) => y.itemId));
   wishes: WishView[] = $derived(
@@ -519,6 +539,24 @@ export class Store {
     await this.#commit(changes);
   }
 
+  /** Turns on the prayers' missing reminders, keeping times the user chose, or turns all of them off. */
+  async setSolatReminders(on: boolean) {
+    this.now = new Date();
+    const changes: Change[] = [];
+    for (const { activity, schedule, usual, reminds } of this.solat) {
+      if (reminds === on) continue;
+      changes.push({ table: 'activities', row: touched({ ...activity, remindBefore: on ? 0 : null }) });
+      const ours = schedule.time === usual.time && schedule.windowMinutes === usual.windowMinutes;
+      const { time, windowMinutes } = defaultRule();
+      const rule = on && !schedule.time ? usual : !on && ours ? { time, windowMinutes } : null;
+      if (rule) {
+        const row = this.#newSchedule(activity.id, { ...schedule, ...rule });
+        changes.push(...this.#closeSchedules(activity.id), { table: 'schedules', row });
+      }
+    }
+    await this.#commit(changes);
+  }
+
   async setArchived(id: string, archived: boolean) {
     const activity = this.activity(id);
     if (!activity || activity.archived === archived) return;
@@ -778,7 +816,7 @@ export class Store {
 
   mealsOn = (date: DateKey) => this.#mealsByDate.get(date) ?? [];
 
-  async saveMeal(input: Pick<Meal, 'date' | 'time' | 'text'>, existing?: Meal) {
+  async saveMeal(input: Pick<Meal, 'date' | 'time' | 'text' | 'calories'>, existing?: Meal) {
     const row: Meal = { ...(existing ? touched(existing) : created()), ...input, text: input.text.trim() };
     await this.#commit([{ table: 'meals', row, from: existing }]);
     return row;
@@ -787,6 +825,14 @@ export class Store {
   deleteMeal = (meal: Meal) => this.#commit([{ table: 'meals', row: removed(meal) }]);
   restoreMeal = (meal: Meal) =>
     this.#commit([{ table: 'meals', row: touched({ ...meal, deletedAt: null }) }]);
+
+  /** Null for no target. */
+  async setCalorieTarget(calorieTarget: number | null) {
+    const existing = this.#preferences;
+    if (calorieTarget === this.calorieTarget) return;
+    const row = { ...(existing ? touched(existing) : created(PREFERENCES)), calorieTarget };
+    await this.#commit([{ table: 'preferences', row }]);
+  }
 
   // Records
 

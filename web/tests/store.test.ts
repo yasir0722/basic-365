@@ -249,7 +249,37 @@ describe('meals', () => {
     await eat('Steak');
     await eat('Laksa', null, '2026-10-01');
     await eat('Laksa', null, '2026-10-02');
-    expect(store.frequentMeals).toEqual(['Biskut', 'Roti canai']);
+    expect(store.frequentMeals.map((m) => m.text)).toEqual(['Biskut', 'Roti canai']);
+  });
+
+  it('remembers the last estimate for a repeated meal, even if one in between had none', async () => {
+    await store.saveMeal({ date: store.today, time: null, text: 'Biskut', calories: 100 });
+    go('2026-12-21T11:00:00');
+    await store.saveMeal({ date: store.today, time: null, text: 'biskut', calories: 120 });
+    go('2026-12-21T12:00:00');
+    await eat('Biskut');
+    expect(store.frequentMeals).toEqual([{ text: 'Biskut', calories: 120 }]);
+  });
+
+  it('adds up estimates, and tells none from zero', async () => {
+    const { totalCalories } = await import('../src/lib/meals');
+    await eat('Tea');
+    expect(totalCalories(store.mealsOn(store.today))).toBeNull();
+    await store.saveMeal({ date: store.today, time: null, text: 'Water', calories: 0 });
+    expect(totalCalories(store.mealsOn(store.today))).toBe(0);
+    await store.saveMeal({ date: store.today, time: null, text: 'Nasi', calories: 650 });
+    expect(totalCalories(store.mealsOn(store.today))).toBe(650);
+  });
+
+  it('keeps one calorie target, and can clear and set it again', async () => {
+    expect(store.calorieTarget).toBeNull();
+    await store.setCalorieTarget(1800);
+    await reopen();
+    expect(store.calorieTarget).toBe(1800);
+    await store.setCalorieTarget(null);
+    expect(store.calorieTarget).toBeNull();
+    await store.setCalorieTarget(2000);
+    expect(store.exportData().data.preferences).toMatchObject([{ id: 'preferences', calorieTarget: 2000 }]);
   });
 
   it('does not count towards the day', async () => {
@@ -566,4 +596,36 @@ it('keeps Zohor on Fridays for those who pray it, always or once', async () => {
   expect(labels()).toContain('Solat berjemaah');
   await store.updateActivity(id, input);
   expect(store.activity(id)!.jumaat).toBe(false);
+});
+
+describe('solat reminders', () => {
+  const times = () => store.solat.map((s) => [s.activity.name, s.schedule.time, s.activity.remindBefore ?? null]);
+
+  it('turns on all five at their times from today, and off again', async () => {
+    for (const name of ['Isyak', 'Subuh', 'Zohor', 'Asar', 'Maghrib', 'Reading']) await add({ name });
+    await add({ name: 'Zuhur', rule: { ...defaultRule(), kind: 'none' } });
+    go('2026-12-22T10:00:00');
+    await store.setSolatReminders(true);
+    await reopen();
+    expect(times()).toEqual([
+      ['Subuh', '06:30', 0], ['Zohor', '14:00', 0], ['Asar', '17:00', 0], ['Maghrib', '20:00', 0], ['Isyak', '21:00', 0],
+    ]);
+    expect(store.activities.find((a) => a.name === 'Reading')!.remindBefore).toBeNull();
+    // Yesterday keeps the schedule it had.
+    const subuh = store.solat[0].activity.id;
+    expect(store.scheduleOf(subuh, '2026-12-21')!.time).toBeNull();
+    expect(store.occurrencesOn('2026-12-22').filter((o) => o.activity.id === subuh)).toHaveLength(1);
+    await store.setSolatReminders(false);
+    expect(times().map(([, time, before]) => [time, before])).toEqual(Array(5).fill([null, null]));
+  });
+
+  it('keeps a time and days the user chose', async () => {
+    const id = await add({ name: 'Subuh', rule: { ...defaultRule(), kind: 'weekdays', days: [1, 2], time: '05:50' } });
+    await add({ name: 'Asar', rule: { ...defaultRule(), kind: 'weekdays', days: [1, 2] } });
+    await store.setSolatReminders(true);
+    expect(times()).toEqual([['Subuh', '05:50', 0], ['Asar', '17:00', 0]]);
+    expect(store.solat[1].schedule.days).toEqual([1, 2]);
+    await store.setSolatReminders(false);
+    expect(store.scheduleOf(id)!.time).toBe('05:50');
+  });
 });

@@ -85,7 +85,7 @@ var (
 	amount   = number(-1e12, 1e12)
 	kind     = oneOf("duration", "distance", "reps", "weight", "quantity", "number", "journal")
 	unit     = text(100)
-	optional = map[string]bool{"activities.remindBefore": true, "activities.jumaat": true}
+	optional = map[string]bool{"activities.remindBefore": true, "activities.jumaat": true, "meals.calories": true}
 )
 
 var entity = map[string]check{"id": id, "createdAt": moment, "updatedAt": moment, "deletedAt": nullable(moment)}
@@ -126,8 +126,9 @@ var tables = map[string]map[string]check{
 		"priority": oneOf("low", "medium", "high"), "status": oneOf("considering", "planned", "purchased", "cancelled"),
 		"estimatedCost": nullable(amount), "actualCost": nullable(amount), "purchasedOn": nullable(date),
 	},
-	"wishYears": {"itemId": id, "year": whole(1900, 3000)},
-	"meals":     {"date": date, "time": nullable(clock), "text": name},
+	"wishYears":   {"itemId": id, "year": whole(1900, 3000)},
+	"meals":       {"date": date, "time": nullable(clock), "text": name, "calories": nullable(whole(0, 20_000))},
+	"preferences": {"calorieTarget": nullable(whole(1, 20_000))},
 }
 
 func badField(row map[string]any, fields map[string]check) string {

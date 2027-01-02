@@ -7,11 +7,12 @@ const NAMES: Record<TableName, string> = {
   categories: 'Category', activities: 'Activity', schedules: 'Schedule', records: 'Record', statuses: 'Status',
   tags: 'Tag', reflections: 'Reflection', goals: 'Goal', goalActivities: 'Goal activity', goalSteps: 'Goal step',
   events: 'Event', hijriStarts: 'Islamic month', fasts: 'Fast', wishes: 'Wishlist item', wishYears: 'Wishlist year',
-  meals: 'Meal',
+  meals: 'Meal', preferences: 'Settings',
 };
 const FIELDS: Record<string, string> = {
   categoryId: 'Category', remindBefore: 'Reminder (minutes before)', jumaat: 'Jumaat on Fridays', startsOn: 'Starts', endsOn: 'Ends', tagIds: 'Tags',
   windowMinutes: 'Late after (minutes)', estimatedCost: 'Estimated cost', actualCost: 'Paid', purchasedOn: 'Bought on',
+  calories: 'Calories', calorieTarget: 'Calories a day',
   at: 'Time', kind: 'Type', baseline: 'Starting point', image: 'Photo', measures: 'What to record', values: 'Measurements',
 };
 /** Always changes along with something clearer. */

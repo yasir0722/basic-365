@@ -217,3 +217,44 @@ it('asks about Fridays when Zohor is picked at the start', async () => {
   await settle(60);
   expect(store.activities).toMatchObject([{ name: 'Zohor', jumaat: false }]);
 });
+
+it('adds calories to a meal, and shows the day against the target', async () => {
+  await store.setCalorieTarget(1800);
+  await show('../../src/components/Meals.svelte', { date: store.today });
+  const section = find('section');
+  expect(section.textContent).toMatch(/0\s+of 1,800 kcal/);
+  type(find('input'), 'Nasi');
+  type(find('input[type=number]'), '650');
+  button('Add').click();
+  await settle();
+  expect(store.mealsOn(store.today)).toMatchObject([{ text: 'Nasi', calories: 650 }]);
+  expect(section.textContent).toMatch(/650\s+of 1,800 kcal/);
+  expect(find<HTMLInputElement>('input[type=number]').value).toBe('');
+  // Left empty, it is simply unknown.
+  type(find('input'), 'Teh');
+  button('Add').click();
+  await settle();
+  expect(store.mealsOn(store.today).find((m) => m.text === 'Teh')!.calories).toBeNull();
+});
+
+it('sets a calorie target and solat reminders in settings, and refuses a bad target', async () => {
+  await store.addActivities([{ name: 'Subuh', categoryId: store.categories[0].id, measures: [], rule: { kind: 'daily', days: [], target: 3, time: null, windowMinutes: 60 } }]);
+  await show('../../src/screens/Settings.svelte');
+  const field = find<HTMLInputElement>('input[type=number]');
+  const enter = async (value: string) => {
+    field.value = value;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await settle();
+  };
+  await enter('1800');
+  expect(store.calorieTarget).toBe(1800);
+  await enter('-5');
+  expect(store.calorieTarget).toBe(1800);
+  expect(document.body.textContent).toContain('Enter a whole number');
+  button('Turn on solat reminders').click();
+  await settle();
+  expect(store.solat).toMatchObject([{ reminds: true, schedule: { time: '06:30' } }]);
+  button('Turn off solat reminders').click();
+  await settle();
+  expect(store.solat[0].reminds).toBe(false);
+});

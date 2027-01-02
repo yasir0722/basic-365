@@ -180,6 +180,14 @@ export interface Meal extends Entity {
   /** `HH:MM` local time, or null when it isn't known. */
   time: string | null;
   text: string;
+  /** The user's own estimate, in kcal. */
+  calories?: number | null;
+}
+
+/** Settings that follow the account. One row; what belongs to a device stays there. */
+export interface Preferences extends Entity {
+  /** In kcal, or null for no target. */
+  calorieTarget: number | null;
 }
 
 export type WishPriority = 'low' | 'medium' | 'high';
@@ -222,6 +230,7 @@ export interface Tables {
   wishes: WishItem;
   wishYears: WishYear;
   meals: Meal;
+  preferences: Preferences;
 }
 export type TableName = keyof Tables;
 

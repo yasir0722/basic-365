@@ -3,9 +3,11 @@
   import Download from '@lucide/svelte/icons/download';
   import SyncStatus from '../components/SyncStatus.svelte';
   import { account } from '../lib/account.svelte';
+  import { MAX_CALORIES } from '../lib/meals';
+  import { nameOn } from '../lib/names';
   import { notifier } from '../lib/notifier.svelte';
   import { store } from '../lib/store.svelte';
-  import { ui } from '../lib/ui.svelte';
+  import { attempt, ui } from '../lib/ui.svelte';
 
   const themes = [
     ['system', 'Match device'],
@@ -28,6 +30,20 @@
     if (on) await notifier.turnOn();
     else notifier.turnOff();
     if (account.user) account.updatePush();
+  }
+
+  const reminded = $derived(store.solat.filter((s) => s.reminds).length);
+  async function setSolat(on: boolean) {
+    // Asked within the tap, or the browser ignores it.
+    const asking = on && notifier.supported && !notifier.enabled && notifier.permission !== 'denied' && setNotifications(true);
+    await attempt(() => store.setSolatReminders(on));
+    await asking;
+  }
+
+  let targetError = $state('');
+  async function setTarget(field: HTMLInputElement) {
+    targetError = field.validity.valid ? '' : `Enter a whole number from 1 to ${MAX_CALORIES.toLocaleString('en-GB')}.`;
+    if (!targetError) await attempt(() => store.setCalorieTarget(field.value ? Number(field.value) : null));
   }
 
   function download() {
@@ -93,6 +109,25 @@
     {#if notifier.checkInTime}<button class="btn-text" onclick={() => setCheckIn('')}>Turn off</button>{/if}
   </div>
 
+  {#if store.solat.length}
+    <h3 class="mt-5 font-medium">Solat</h3>
+    <p class="mt-1 text-muted">A reminder at these times, unless you’ve already recorded it. Tap one to change its time.</p>
+    <ul class="panel mt-3 divide-y divide-line">
+      {#each store.solat as { activity, schedule, usual, reminds } (activity.id)}
+        <li>
+          <a class="flex min-h-11 items-center justify-between gap-3 px-4 py-2" href={`#/activities/${activity.id}/edit`}>
+            <span class="min-w-0 break-words">{nameOn(activity, store.today)}</span>
+            <span class="shrink-0 text-sm text-muted tabular-nums">{reminds ? schedule.time : `${schedule.time ?? usual.time}, off`}</span>
+          </a>
+        </li>
+      {/each}
+    </ul>
+    <div class="mt-3 flex flex-wrap gap-2">
+      {#if reminded < store.solat.length}<button class="btn" onclick={() => setSolat(true)}>Turn on solat reminders</button>{/if}
+      {#if reminded}<button class="btn" onclick={() => setSolat(false)}>Turn off solat reminders</button>{/if}
+    </div>
+  {/if}
+
   <h3 class="mt-5 font-medium">Notifications on this device</h3>
   {#if !notifier.supported}
     <p class="mt-1 text-muted">
@@ -120,6 +155,22 @@
     </p>
     <button class="btn mt-3" onclick={() => setNotifications(true)}>Turn on notifications</button>
   {/if}
+</section>
+
+<section class="mt-8">
+  <h2 class="heading">Calories</h2>
+  <p class="mt-1 text-muted">Optional. With a target, each day shows how much of it your meals add up to.</p>
+  <div class="mt-3 flex items-end gap-2">
+    <label class="block w-40">
+      <span class="label">Daily target (kcal)</span>
+      <input
+        class="input" type="number" min="1" max={MAX_CALORIES} step="1" inputmode="numeric" autocomplete="off" placeholder="None"
+        value={store.calorieTarget ?? ''} onchange={(e) => setTarget(e.currentTarget)}
+      />
+    </label>
+    {#if store.calorieTarget}<button class="btn-text" onclick={() => attempt(() => store.setCalorieTarget(null))}>Remove</button>{/if}
+  </div>
+  <p role="alert" class="mt-2 text-sm font-medium text-danger empty:hidden">{targetError}</p>
 </section>
 
 <section class="mt-8">
